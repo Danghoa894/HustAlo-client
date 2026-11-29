@@ -1,0 +1,73 @@
+# .github/workflows/docker.yml — build + push image client lên Docker Hub (development_guide.md §2.6, §9.2; D-25).
+# KHÔNG deploy: repo HustAlo ghim SHA client trong infra/client.version và deploy cặp server–client.
+# Trigger: workflow `ci` chạy do push lên main của chính repo này kết thúc success, hoặc chạy tay.
+name: docker
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: docker-client
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # SHA của lần chạy ci (workflow_run) hoặc commit hiện tại (workflow_dispatch) — cũng là tag image
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  build-push:
+    # PR từ fork có nhánh tên "main" cũng khớp `branches: [main]` của workflow_run — không build với secret.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kiểm tra secret Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          missing=()
+          for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Thiếu GitHub Secret: ${missing[*]} — thêm ở Settings → Secrets and variables → Actions (development_guide.md §2.6)"
+            exit 1
+          fi
+          if [[ ! "$DOCKERHUB_USERNAME" =~ ^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$ ]]; then
+            echo "::error::DOCKERHUB_USERNAME phải là username Docker Hub viết thường (không email, không khoảng trắng)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build + push client
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/hustalo-client:${{ env.SHA }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/hustalo-client:latest
+          cache-from: type=gha,scope=client
+          cache-to: type=gha,mode=max,scope=client

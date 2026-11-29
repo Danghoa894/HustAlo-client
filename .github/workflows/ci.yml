@@ -1,0 +1,84 @@
+# .github/workflows/ci.yml — CI repo HustAlo-client (development_guide.md §2.6, D-24).
+# verify: typecheck, lint, unit test, build (gồm kiểm secret + kích thước bundle), audit.
+# e2e: backend lấy từ monorepo HustAlo ở đúng SHA ghim trong server.version (chiều ngược của CI HustAlo, R-06).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: verify
+    env:
+      # Playwright webServer chạy `npm run dev` của monorepo (server + client qua scripts/client-run.mjs)
+      HUSTALO_SERVER_DIR: ${{ github.workspace }}/HustAlo
+      HUSTALO_CLIENT_DIR: ${{ github.workspace }}/HustAlo-client
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: HustAlo-client
+      - name: SHA backend đã ghim
+        run: |
+          sha=$(tr -d '[:space:]' < HustAlo-client/server.version)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::server.version phải là SHA 40 ký tự hex của commit HustAlo trên main (development_guide.md §2.6)"
+            exit 1
+          fi
+          echo "SERVER_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          repository: Danghoa894/HustAlo
+          ref: ${{ env.SERVER_SHA }}
+          path: HustAlo
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: HustAlo-client/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            HustAlo/package-lock.json
+            HustAlo-client/package-lock.json
+      - run: npm ci
+        working-directory: HustAlo
+      - run: node scripts/ci-env.mjs
+        working-directory: HustAlo
+      - run: npm run infra:up
+        working-directory: HustAlo
+      - run: npm run db:indexes && npm run db:seed
+        working-directory: HustAlo
+      - run: npm ci
+        working-directory: HustAlo-client
+      - run: cp .env.example .env
+        working-directory: HustAlo-client
+      - run: npx playwright install --with-deps
+        working-directory: HustAlo-client
+      - run: npm run test:e2e
+        working-directory: HustAlo-client
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: HustAlo-client/playwright-report
