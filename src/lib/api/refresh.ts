@@ -1,11 +1,15 @@
-// client/src/lib/api/refresh.ts — xoay access token qua POST /auth/refresh (kiến trúc §7(a), D-19).
-// - Web Locks 'hustalo-refresh': mỗi lúc chỉ một tab refresh (EC-AUTH-003).
+// client/src/lib/api/refresh.ts — xoay access token qua POST /auth/refresh { refreshToken } (auth.service.ts refresh():
+// trả { accessToken, refreshToken } mới, token cũ mất hiệu lực).
+// - Web Locks 'hustalo-refresh': mỗi lúc chỉ một tab refresh; token đọc lại từ localStorage SAU khi có khóa nên tab
+//   đến sau dùng token tab trước vừa xoay (tránh 401 do dùng token đã bị thay).
 // - Trong một tab: gộp các lời gọi đồng thời thành một request.
-// - 409 CONFLICT (tab khác vừa xoay, cookie đã đổi) → thử lại đúng 1 lần (AC-007).
-// - 401/403 → null; người gọi quyết định đăng xuất hay mở SessionModal.
-import type { AuthResponse } from '@hustalo/shared';
+// - 401 → null; người gọi quyết định đăng xuất hay mở SessionModal.
+// - Lúc khởi động (chưa có user trong RAM) nạp hồ sơ GET /users/me.
+import type { TokenPair, UserMe } from './contract';
+import { toUserMe } from './mappers';
 import { useAuthStore } from '../../stores/auth.store';
 import { ApiError, http, setTokenRefresher } from './http';
+import { readRefreshToken } from './token-storage';
 
 const LOCK_NAME = 'hustalo-refresh';
 
@@ -17,32 +21,22 @@ function withLock<T>(fn: () => Promise<T>): Promise<T> {
   return locks ? (locks.request(LOCK_NAME, fn) as Promise<T>) : fn();
 }
 
-const postRefresh = () => http<AuthResponse>('/auth/refresh', { method: 'POST', auth: false, csrf: true });
-
 async function doRefresh(): Promise<string | null> {
-  let res: AuthResponse;
+  const refreshToken = readRefreshToken();
+  if (!refreshToken) return null;
+  let pair: TokenPair;
   try {
-    res = await postRefresh();
+    pair = await http<TokenPair>('/auth/refresh', { method: 'POST', auth: false, body: { refreshToken } });
   } catch (err) {
-    if (!(err instanceof ApiError)) throw err;
-    if (err.code !== 'CONFLICT') {
-      if (err.status === 401 || err.status === 403) return null;
-      throw err;
-    }
-    try {
-      res = await postRefresh();
-    } catch (retryErr) {
-      if (
-        retryErr instanceof ApiError &&
-        (retryErr.status === 401 || retryErr.status === 403 || retryErr.status === 409)
-      ) {
-        return null;
-      }
-      throw retryErr;
-    }
+    if (err instanceof ApiError && (err.status === 401 || err.status === 400)) return null;
+    throw err;
   }
-  useAuthStore.getState().setSession(res);
-  return res.accessToken;
+  useAuthStore.getState().setSession(pair);
+  if (!useAuthStore.getState().user) {
+    const me = toUserMe(await http<unknown>('/users/me'));
+    useAuthStore.getState().setUser(me satisfies UserMe);
+  }
+  return pair.accessToken;
 }
 
 export function refreshAccessToken(): Promise<string | null> {
@@ -52,7 +46,7 @@ export function refreshAccessToken(): Promise<string | null> {
   return inflight;
 }
 
-/** RequireAuth: thử refresh một lần lúc khởi động app (ui_ux_spec.md §2). Không bao giờ reject. */
+/** RequireAuth: thử khôi phục phiên một lần lúc khởi động app. Không bao giờ reject. */
 export function bootstrapSession(): Promise<void> {
   bootstrapping ??= refreshAccessToken()
     .then(
@@ -65,7 +59,7 @@ export function bootstrapSession(): Promise<void> {
   return bootstrapping;
 }
 
-/** http.ts: REST trả TOKEN_EXPIRED → refresh; thất bại → SessionModal "Phiên đăng nhập đã hết hạn…". */
+/** http.ts: REST trả 401 INVALID_ACCESS_TOKEN → refresh; thất bại → SessionModal "Phiên đăng nhập đã hết hạn…". */
 export function installTokenRefresher(): void {
   setTokenRefresher(async () => {
     const token = await refreshAccessToken();

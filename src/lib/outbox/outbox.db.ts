@@ -1,19 +1,22 @@
 // client/src/lib/outbox/outbox.db.ts — lưu outbox trong IndexedDB (idb) theo userId (kiến trúc §4.1; FR-CHAT-006:
 // "Outbox sống qua reload"). Nội dung tin chỉ nằm trên máy người gửi tới khi server ACK.
-import type { ErrorCode } from '@hustalo/shared';
+import type { ErrorCode, MessageFile } from '../api/contract';
 import { openDB, type IDBPDatabase } from 'idb';
 
 export interface OutboxItem {
   clientMessageId: string;
   userId: string;
   conversationId: string;
+  /** TEXT: nội dung; IMAGE/FILE: chú thích tùy chọn (thường rỗng). */
   content: string;
+  type: 'TEXT' | 'IMAGE' | 'FILE';
+  /** IMAGE/FILE: metadata tệp đã tải lên qua POST /uploads. */
+  file?: MessageFile;
+  replyToMessageId?: string;
   status: 'PENDING' | 'FAILED';
   error: ErrorCode | null;
   createdLocalAt: number;
   attempts: number;
-  /** SECRET (M7): người nhận — tin được mã hóa lúc gửi (FR-E2EE-004); không có = PLAINTEXT. */
-  peerId?: string;
 }
 
 export interface OutboxStorage {

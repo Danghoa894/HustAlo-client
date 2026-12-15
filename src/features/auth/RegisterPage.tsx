@@ -1,5 +1,6 @@
-// client/src/features/auth/RegisterPage.tsx — đăng ký (ui_ux_spec.md §3.1; FR-AUTH-001, EC-AUTH-001, EC-SEC-005)
-import { DISPLAY_NAME_MAX, RegisterRequestSchema, countCodePoints } from '@hustalo/shared';
+// client/src/features/auth/RegisterPage.tsx — đăng ký: POST /auth/register { email, username, password, displayName };
+// trùng → 409 EMAIL_ALREADY_EXISTS / USERNAME_ALREADY_EXISTS gắn vào trường; server tự đăng nhập (trả token).
+import { DISPLAY_NAME_MAX, countCodePoints } from '../../lib/api/contract';
 import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -8,11 +9,19 @@ import { PasswordField } from '../../components/ui/PasswordField';
 import { TextField } from '../../components/ui/TextField';
 import { vi } from '../../i18n/vi';
 import { ApiError } from '../../lib/api/http';
-import { getDeviceId } from '../../lib/device/device-id';
 import { authApi } from './auth.api';
 import { AuthCard } from './AuthCard';
 import { FormError } from './FormError';
-import { errorFields, formErrorMessage, useForm, zodFieldErrors } from './form';
+import {
+  collectErrors,
+  displayNameError,
+  emailError,
+  errorFields,
+  formErrorMessage,
+  passwordError,
+  useForm,
+  usernameError,
+} from './form';
 import { useCompleteAuth } from './useCompleteAuth';
 import { useRetryAfter } from './useRetryAfter';
 
@@ -21,28 +30,21 @@ export const COUNTER_THRESHOLD = 20;
 
 const INITIAL = { email: '', username: '', displayName: '', password: '', confirm: '' };
 type Field = keyof typeof INITIAL;
-const FALLBACK: Record<Field, string> = {
-  email: vi.auth.invalidEmail,
-  username: vi.auth.invalidUsername,
-  displayName: vi.common.required,
-  password: vi.auth.invalidPassword,
-  confirm: vi.auth.passwordMismatch,
-};
-
 const toRequest = (v: Record<Field, string>) => ({
-  email: v.email,
+  email: v.email.trim(),
   username: v.username,
-  displayName: v.displayName,
+  displayName: v.displayName.trim(),
   password: v.password,
-  deviceId: getDeviceId(),
 });
 
-const validate = (v: Record<Field, string>) => {
-  const errors = zodFieldErrors(RegisterRequestSchema, toRequest(v), v, FALLBACK);
-  if (v.confirm === '') errors.confirm = vi.common.required;
-  else if (v.confirm !== v.password) errors.confirm = vi.auth.passwordMismatch;
-  return errors;
-};
+const validate = (v: Record<Field, string>) =>
+  collectErrors<Field>({
+    email: emailError(v.email),
+    username: usernameError(v.username),
+    displayName: displayNameError(v.displayName),
+    password: passwordError(v.password),
+    confirm: v.confirm === '' ? vi.common.required : v.confirm !== v.password ? vi.auth.passwordMismatch : undefined,
+  });
 
 export function DisplayNameCounter({ value }: { value: string }) {
   const n = countCodePoints(value);
@@ -66,10 +68,18 @@ export function RegisterPage() {
         retry.start(err.retryAfterSec);
         return;
       }
-      if (err instanceof ApiError && err.code === 'CONFLICT') {
-        const field = errorFields(err)[0];
-        if (field === 'email' || field === 'username') {
-          form.setServerError(field, field === 'email' ? vi.auth.emailTaken : vi.auth.usernameTaken);
+      if (err instanceof ApiError && err.code === 'EMAIL_ALREADY_EXISTS') {
+        form.setServerError('email', vi.auth.emailTaken);
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'USERNAME_ALREADY_EXISTS') {
+        form.setServerError('username', vi.auth.usernameTaken);
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'VALIDATION_ERROR') {
+        const field = errorFields(err).find((f): f is Field => f in INITIAL);
+        if (field) {
+          form.setServerError(field, validate(form.values)[field] ?? formErrorMessage(err));
           return;
         }
       }

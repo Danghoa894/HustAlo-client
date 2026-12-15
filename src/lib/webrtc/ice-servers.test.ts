@@ -1,6 +1,6 @@
 // Unit: ice-servers.ts — cache GET /calls/ice-servers tới expiresAt - TURN_REFRESH_BEFORE_S (kiến trúc §9.5,
 // EC-CALL-NET-005); lấy mới trước mỗi ICE restart khi credential sắp hết hạn.
-import type { IceServersResponse } from '@hustalo/shared';
+import type { IceServersResponse } from '../api/contract';
 import { describe, expect, it, vi } from 'vitest';
 import { createIceServersCache } from './ice-servers';
 

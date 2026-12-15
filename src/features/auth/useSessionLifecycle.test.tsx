@@ -1,9 +1,9 @@
-import { ACCESS_TOKEN_REFRESH_SKEW_S, EVENTS } from '@hustalo/shared';
+import { ACCESS_TOKEN_REFRESH_SKEW_S } from '../../lib/api/contract';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../stores/auth.store';
-import { authResponse } from '../../test/fixtures';
+import { fakeJwt } from '../../test/fixtures';
 import { FakeSocket } from '../../test/fake-socket';
 
 const fake = vi.hoisted(() => ({ socket: null as unknown as FakeSocket }));
@@ -34,10 +34,13 @@ function mount(path = '/chats') {
 }
 
 const where = () => screen.getByTestId('where').textContent;
-const login = (token = 'tok-1', ttlMs = 15 * 60_000) => {
+/** Đăng nhập với JWT giả hạn ttlMs; trả token (khác nhau mỗi lần vì `sub` khác). */
+const login = (sub = 'a', ttlMs = 15 * 60_000): string => {
+  const token = fakeJwt(ttlMs, sub);
   act(() => {
-    useAuthStore.getState().setSession(authResponse(token, ttlMs));
+    useAuthStore.getState().setSession({ accessToken: token, refreshToken: `r-${sub}` });
   });
+  return token;
 };
 const flush = () =>
   act(async () => {
@@ -45,7 +48,7 @@ const flush = () =>
     await Promise.resolve();
   });
 
-describe('features/auth/useSessionLifecycle (kiến trúc D-18, ui_ux_spec.md §3.9)', () => {
+describe('features/auth/useSessionLifecycle', () => {
   beforeEach(() => {
     useAuthStore.setState({ accessToken: null, expiresAt: null, user: null, bootstrapped: true, sessionEnded: null });
     refreshMock.mockReset();
@@ -55,6 +58,7 @@ describe('features/auth/useSessionLifecycle (kiến trúc D-18, ui_ux_spec.md §
 
   afterEach(() => {
     vi.useRealTimers();
+    localStorage.clear();
   });
 
   it('có phiên → socket.connect(); token đổi → disconnect + connect lại với token mới; hết phiên → disconnect', () => {
@@ -75,83 +79,73 @@ describe('features/auth/useSessionLifecycle (kiến trúc D-18, ui_ux_spec.md §
     refreshMock.mockResolvedValue('next');
     mount();
     login('a', 5 * 60_000);
-    vi.advanceTimersByTime(5 * 60_000 - ACCESS_TOKEN_REFRESH_SKEW_S * 1000 - 1);
+    // exp của JWT tính theo giây → lấy mốc từ store thay vì tự cộng ms.
+    const due = (useAuthStore.getState().expiresAt ?? 0) - ACCESS_TOKEN_REFRESH_SKEW_S * 1000 - Date.now();
+    vi.advanceTimersByTime(due - 1);
     expect(refreshMock).not.toHaveBeenCalled();
     vi.advanceTimersByTime(2);
     expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 
-  it('TC-AUTH-002 session:expired → refresh; thành công không mở modal', async () => {
-    refreshMock.mockResolvedValue('fresh');
-    mount();
-    login('a');
-    act(() => {
-      fake.socket.emit(EVENTS.SESSION_EXPIRED, { reason: 'TOKEN_EXPIRED', expiredAt: new Date().toISOString() });
-    });
-    await flush();
-    expect(refreshMock).toHaveBeenCalledTimes(1);
-    expect(useAuthStore.getState().sessionEnded).toBeNull();
-  });
-
-  it('TC-AUTH-002 session:expired + refresh 401 → SessionModal EXPIRED', async () => {
-    refreshMock.mockResolvedValue(null);
-    mount();
-    login('a');
-    act(() => {
-      fake.socket.emit(EVENTS.SESSION_EXPIRED, { reason: 'TOKEN_EXPIRED', expiredAt: new Date().toISOString() });
-    });
-    await flush();
-    expect(useAuthStore.getState().sessionEnded).toBe('EXPIRED');
-    expect(useAuthStore.getState().accessToken).toBeNull();
-  });
-
-  it('TC-AUTH-002 connect_error TOKEN_EXPIRED → refresh rồi connect lại', async () => {
+  it('TC-AUTH-002 connect_error INVALID_ACCESS_TOKEN → refresh rồi connect lại với token mới', async () => {
     refreshMock.mockImplementation(() => {
-      useAuthStore.getState().setSession(authResponse('fresh'));
+      useAuthStore.getState().setSession({ accessToken: fakeJwt(15 * 60_000, 'fresh'), refreshToken: 'r2' });
       return Promise.resolve('fresh');
     });
     mount();
     login('a');
     fake.socket.connect.mockClear();
     act(() => {
-      fake.socket.emit('connect_error', new Error('TOKEN_EXPIRED'));
+      fake.socket.emit('connect_error', new Error('INVALID_ACCESS_TOKEN'));
     });
     await flush();
     expect(refreshMock).toHaveBeenCalledTimes(1);
     expect(fake.socket.connect).toHaveBeenCalled();
+    expect(useAuthStore.getState().sessionEnded).toBeNull();
   });
 
-  it.each([
-    ['TC-AUTH-004', 'REFRESH_REUSE'],
-    ['TC-AUTH-005', 'ACCOUNT_LOCKED'],
-    ['TC-AUTH-006', 'PASSWORD_CHANGED'],
-    ['TC-AUTH-006', 'DEVICE_REVOKED'],
-  ] as const)('%s session:revoked %s → xóa token, mở SessionModal với lý do đó', (_id, reason) => {
+  it('TC-AUTH-002 connect_error + refresh 401 → SessionModal EXPIRED, xóa phiên', async () => {
+    refreshMock.mockResolvedValue(null);
     mount();
     login('a');
     act(() => {
-      fake.socket.emit(EVENTS.SESSION_REVOKED, { reason });
+      fake.socket.emit('connect_error', new Error('INVALID_ACCESS_TOKEN'));
     });
+    await flush();
+    expect(useAuthStore.getState().sessionEnded).toBe('EXPIRED');
     expect(useAuthStore.getState().accessToken).toBeNull();
-    expect(useAuthStore.getState().sessionEnded).toBe(reason);
   });
 
-  it('session:revoked LOGOUT (tab khác đăng xuất) → không modal, chuyển thẳng /login', () => {
-    mount('/settings');
+  it('connect_error lặp lại với cùng token đã thử phục hồi → EXPIRED, không refresh vô hạn', async () => {
+    refreshMock.mockResolvedValue('same');
+    mount();
     login('a');
     act(() => {
-      fake.socket.emit(EVENTS.SESSION_REVOKED, { reason: 'LOGOUT' });
+      fake.socket.emit('connect_error', new Error('AUTH_REQUIRED'));
     });
-    expect(useAuthStore.getState().sessionEnded).toBeNull();
-    expect(useAuthStore.getState().accessToken).toBeNull();
-    expect(where()).toBe('/login');
+    await flush();
+    act(() => {
+      fake.socket.emit('connect_error', new Error('AUTH_REQUIRED'));
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().sessionEnded).toBe('EXPIRED');
+  });
+
+  it('connect_error không phải lỗi xác thực (mất mạng) → không refresh', async () => {
+    mount();
+    login('a');
+    act(() => {
+      fake.socket.emit('connect_error', new Error('xhr poll error'));
+    });
+    await flush();
+    expect(refreshMock).not.toHaveBeenCalled();
   });
 
   it('gỡ listener khi unmount', () => {
     const { unmount } = mount();
-    expect(fake.socket.listenerCount(EVENTS.SESSION_REVOKED)).toBe(1);
+    expect(fake.socket.listenerCount('connect_error')).toBe(1);
     unmount();
-    expect(fake.socket.listenerCount(EVENTS.SESSION_REVOKED)).toBe(0);
-    expect(fake.socket.listenerCount(EVENTS.SESSION_EXPIRED)).toBe(0);
+    expect(fake.socket.listenerCount('connect_error')).toBe(0);
+    expect(fake.socket.listenerCount('disconnect')).toBe(0);
   });
 });

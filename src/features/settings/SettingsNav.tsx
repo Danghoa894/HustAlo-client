@@ -1,6 +1,6 @@
 // client/src/features/settings/SettingsNav.tsx — menu cài đặt, role="navigation" (ui_ux_spec.md §3.8).
-// Hồ sơ, Quyền riêng tư (M4), Thiết bị (M7), Người đã chặn (M3), Bảo mật; Giao diện thêm ở milestone tương ứng.
-// Đăng xuất: POST /auth/logout → xóa phiên → /login (FR-AUTH-004). Modal "đang trong cuộc gọi" (EC-AUTH-007) ở M5.
+// Hồ sơ, Giao diện (server không có API đổi mật khẩu / quyền riêng tư / thiết bị / danh sách người đã chặn).
+// Đăng xuất: POST /auth/logout { refreshToken } → xóa phiên → /login.
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, LogOut } from 'lucide-react';
 import { NavLink, useNavigate } from 'react-router-dom';
@@ -12,7 +12,7 @@ import { useUiStore } from '../../stores/ui.store';
 import { authApi } from '../auth/auth.api';
 import { formErrorMessage } from '../auth/form';
 
-export const SETTINGS_SECTIONS = ['profile', 'privacy', 'devices', 'blocked', 'theme', 'security'] as const;
+export const SETTINGS_SECTIONS = ['profile', 'theme'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function SettingsNav() {
@@ -30,8 +30,8 @@ export function SettingsNav() {
     mutationFn: authApi.logout,
     onSuccess: finish,
     onError: (err) => {
-      // 401: family đã bị thu hồi ở nơi khác → coi như đã đăng xuất.
-      if (err instanceof ApiError && err.status === 401) finish();
+      // 4xx: phiên đã hết ở server → coi như đã đăng xuất.
+      if (err instanceof ApiError && err.status < 500) finish();
       else pushToast('error', formErrorMessage(err));
     },
   });

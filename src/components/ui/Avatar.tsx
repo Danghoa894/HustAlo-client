@@ -1,8 +1,12 @@
-// client/src/components/ui/Avatar.tsx — chữ cái đầu của tên; tên là dữ liệu người dùng → chỉ render dạng text.
-// Cố ý không nhận/tải ảnh từ `avatarUrl` (D-26, ui_ux_spec.md §7): ảnh từ URL tùy ý lộ IP và thời điểm truy cập
-// của người xem cho chủ máy chủ ảnh; CSP `img-src 'self' data: blob:` cũng chặn host ngoài.
+// client/src/components/ui/Avatar.tsx — ảnh đại diện (`avatarUrl` từ server: POST /users/me/avatar trả `/uploads/…`
+// cùng origin, hoặc URL S3 nếu server cấu hình) với chữ cái đầu của tên làm nền dự phòng (chưa có ảnh / ảnh lỗi).
+// Tên là dữ liệu người dùng → chỉ render dạng text.
+import { useState } from 'react';
+
 export interface AvatarProps {
   name: string;
+  /** Ảnh đại diện; null/undefined → chữ cái đầu. */
+  src?: string | null;
   size?: number;
   className?: string;
 }
@@ -14,14 +18,39 @@ export function initials(name: string): string {
   return (Array.from(first)[0] ?? '?').toUpperCase() + (Array.from(last)[0] ?? '').toUpperCase();
 }
 
-export function Avatar({ name, size = 40, className = '' }: AvatarProps) {
+/** Chỉ nhận đường dẫn cùng origin hoặc http(s) (không javascript:/data: từ dữ liệu người dùng). */
+export function safeImageUrl(src: string | null | undefined): string | null {
+  if (!src) return null;
+  if (src.startsWith('/') && !src.startsWith('//')) return src;
+  return /^https?:\/\//i.test(src) ? src : null;
+}
+
+export function Avatar({ name, src, size = 40, className = '' }: AvatarProps) {
+  const url = safeImageUrl(src);
+  const [failed, setFailed] = useState<string | null>(null);
+  const showImage = url !== null && failed !== url;
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex shrink-0 select-none items-center justify-center rounded-pill bg-surface-3 font-semibold text-text ${className}`}
+      className={`inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-pill bg-surface-3 font-semibold text-text ${className}`}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.4) }}
     >
-      {initials(name)}
+      {showImage ? (
+        <img
+          src={url}
+          alt=""
+          width={size}
+          height={size}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-cover"
+          onError={() => {
+            setFailed(url);
+          }}
+        />
+      ) : (
+        initials(name)
+      )}
     </span>
   );
 }

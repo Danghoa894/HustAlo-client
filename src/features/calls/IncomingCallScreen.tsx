@@ -5,7 +5,6 @@ import { useEffect, useId } from 'react';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { vi } from '../../i18n/vi';
-import { serverNow } from '../../lib/time/server-clock';
 import { useUiStore } from '../../stores/ui.store';
 import { useCallStore } from '../../stores/call.store';
 import { AutoplayUnlockButton } from './AutoplayUnlockButton';
@@ -34,14 +33,14 @@ function useTitleFlash(active: boolean) {
   }, [active]);
 }
 
-/** Grace sau ringExpiresAt trước khi tự đóng (call:state MISSED bình thường tới trong ≤ 1 s sweep). */
+/** Grace sau ringExpiresAt trước khi tự đóng (call:end MISSED của server bình thường tới đúng hạn 30 s). */
 const RING_EXPIRY_GRACE_MS = 2000;
 
-/** Không nhận được call:state (mất mạng): tự đóng theo ringExpiresAt của server (§3.5, server-clock). */
+/** Không nhận được call:end (mất mạng): tự đóng theo ringExpiresAt (tính lúc nhận call:invite). */
 function useRingExpiry(callId: string | undefined, ringExpiresAt: string | undefined, name: string) {
   useEffect(() => {
     if (!callId || !ringExpiresAt) return;
-    const wait = Math.max(0, Date.parse(ringExpiresAt) + RING_EXPIRY_GRACE_MS - serverNow());
+    const wait = Math.max(0, Date.parse(ringExpiresAt) + RING_EXPIRY_GRACE_MS - Date.now());
     const t = setTimeout(() => {
       if (useCallStore.getState().incoming?.callId !== callId) return;
       useCallStore.getState().patch({ incoming: null });
@@ -75,7 +74,7 @@ export function IncomingCallScreen() {
     >
       <div className="mt-16 flex flex-col items-center gap-3">
         <span className="rounded-pill motion-safe:animate-ring-pulse">
-          <Avatar name={name} size={120} />
+          <Avatar name={name} src={incoming.caller.avatarUrl} size={120} />
         </span>
         <h2 id={titleId} className="text-2xl font-semibold" dir="auto">
           {name}

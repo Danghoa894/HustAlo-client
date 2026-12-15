@@ -1,9 +1,10 @@
-// client/src/features/calls/useCallController.ts — gắn call-controller vào app (kiến trúc §4.1: điều phối
-// PeerSession ↔ socket ↔ call.store). RootLayout gọi useCallController() một lần khi đã đăng nhập; component lấy hành
-// động qua useCallActions() (test thay bằng setCallControllerForTest).
+// client/src/features/calls/useCallController.ts — gắn call-controller vào app (điều phối PeerSession ↔ socket ↔
+// call.store). RootLayout gọi useCallController() một lần khi đã đăng nhập; component lấy hành động qua
+// useCallActions() (test thay bằng setCallControllerForTest).
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { emitWithAck } from '../../lib/socket/emit';
+import { emitFireAndForget, emitWithAck } from '../../lib/socket/emit';
 import { socket } from '../../lib/socket/socket';
 import { iceServers } from '../../lib/webrtc/ice-servers';
 import { requestMedia } from '../../lib/webrtc/media';
@@ -11,6 +12,7 @@ import { PeerSession } from '../../lib/webrtc/peer-session';
 import { useAuthStore } from '../../stores/auth.store';
 import { useCallStore } from '../../stores/call.store';
 import { useUiStore } from '../../stores/ui.store';
+import { callsApi, callsKey } from './calls.api';
 import { createCallController, type CallController, type CallControllerDeps } from './call-controller';
 import { installCallStatsHook } from './call-stats-hook';
 
@@ -55,17 +57,24 @@ export function setCallControllerForTest(c: CallActions | null): void {
 
 export function useCallController(): void {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const meId = useAuthStore((s) => s.user?.id ?? '');
   useEffect(() => {
     if (!meId) return;
     const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     const deps: CallControllerDeps = {
       socket: socket as unknown as CallControllerDeps['socket'],
-      emit: (event, payload) =>
-        (emitWithAck as unknown as (e: string, p: unknown) => Promise<Awaited<ReturnType<CallControllerDeps['emit']>>>)(
-          event,
-          payload,
-        ),
+      emit: (event, payload) => emitWithAck(event, payload),
+      send: (event, payload) => {
+        emitFireAndForget(event, payload);
+      },
+      resolveUser: async (userId) => {
+        const u = await callsApi.user(userId);
+        return { id: u.id, displayName: u.displayName, avatarUrl: u.avatarUrl };
+      },
+      onCallFinished: () => {
+        void queryClient.invalidateQueries({ queryKey: callsKey });
+      },
       requestMedia: (callType, opts) => requestMedia(callType, opts),
       ice: iceServers,
       createPeer: (d) => new PeerSession(d),
@@ -112,5 +121,5 @@ export function useCallController(): void {
       current = null;
       useCallStore.getState().reset();
     };
-  }, [meId, navigate]);
+  }, [meId, navigate, queryClient]);
 }

@@ -1,36 +1,54 @@
-// client/src/i18n/errors.ts — ánh xạ ErrorCode → chuỗi hiển thị (ui_ux_spec.md §5.1 quy tắc 6).
-// Không bao giờ hiển thị error.message của server; mã không biết → UNKNOWN_ERROR_MESSAGE.
-import { ErrorCode } from '@hustalo/shared';
-
+// client/src/i18n/errors.ts — ánh xạ mã lỗi của hustalo-server (ApiError, error.middleware.ts, ACK socket) → chuỗi
+// hiển thị. Không bao giờ hiển thị error.message của server; mã không biết → UNKNOWN_ERROR_MESSAGE.
 export const UNKNOWN_ERROR_MESSAGE = 'Đã có lỗi xảy ra. Vui lòng thử lại.';
 
-export const ERROR_MESSAGES: Record<ErrorCode, string> = {
+export const ERROR_MESSAGES: Record<string, string> = {
   VALIDATION_ERROR: 'Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.',
-  UNAUTHENTICATED: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
-  TOKEN_EXPIRED: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
-  FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
+  INVALID_INPUT: 'Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.',
+  INVALID_ID: 'Không tìm thấy nội dung bạn yêu cầu.',
   NOT_FOUND: 'Không tìm thấy nội dung bạn yêu cầu.',
-  CONFLICT: 'Dữ liệu đã thay đổi. Vui lòng thử lại.',
+  AUTH_REQUIRED: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
+  INVALID_ACCESS_TOKEN: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
+  INVALID_REFRESH_TOKEN: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
+  INVALID_CREDENTIALS: 'Email hoặc mật khẩu không đúng',
+  EMAIL_ALREADY_EXISTS: 'Email này đã được sử dụng',
+  USERNAME_ALREADY_EXISTS: 'Tên người dùng đã tồn tại',
+  DUPLICATE_VALUE: 'Dữ liệu đã tồn tại.',
+  USER_NOT_FOUND: 'Không tìm thấy người dùng.',
+  INVALID_TARGET: 'Không thể thực hiện thao tác này với chính bạn.',
   RATE_LIMITED: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.',
-  NOT_A_MEMBER: 'Bạn không còn là thành viên của cuộc trò chuyện này.',
-  CONVERSATION_FULL: 'Nhóm đã đủ số thành viên tối đa.',
-  USER_BLOCKED: 'Không thể thực hiện vì một trong hai người đã chặn người kia.',
-  DUPLICATE_MESSAGE: 'Tin nhắn đã được gửi.',
+  // Bạn bè / chặn
+  ALREADY_FRIENDS: 'Hai bạn đã là bạn bè.',
+  REQUEST_EXISTS: 'Đã có lời mời kết bạn giữa hai bạn.',
+  REQUEST_NOT_FOUND: 'Lời mời kết bạn không còn tồn tại.',
+  FRIENDSHIP_BLOCKED: 'Không thể kết bạn vì một trong hai người đã chặn người kia.',
+  BLOCK_NOT_FOUND: 'Bạn chưa chặn người này.',
+  // Hội thoại / nhóm
+  CONVERSATION_FORBIDDEN: 'Bạn không còn là thành viên của cuộc trò chuyện này.',
+  CONVERSATION_NOT_FOUND: 'Không tìm thấy cuộc trò chuyện.',
+  NOT_ENOUGH_MEMBERS: 'Nhóm cần ít nhất 2 thành viên khác ngoài bạn.',
+  INVALID_MEMBERS: 'Có người dùng không tồn tại trong danh sách đã chọn.',
+  GROUP_REQUIRED: 'Thao tác này chỉ dùng cho nhóm.',
+  OWNER_REQUIRED: 'Chỉ trưởng nhóm mới thực hiện được thao tác này.',
+  OWNER_CANNOT_REMOVE_SELF: 'Trưởng nhóm không thể tự xóa mình khỏi nhóm.',
+  MEMBER_NOT_FOUND: 'Người này không còn trong nhóm.',
+  // Tin nhắn / tệp
+  MESSAGE_NOT_FOUND: 'Tin nhắn không còn tồn tại.',
+  MESSAGE_FORBIDDEN: 'Bạn chỉ có thể sửa hoặc thu hồi tin nhắn của mình.',
+  MESSAGE_RECALLED: 'Tin nhắn đã bị thu hồi.',
+  EDIT_WINDOW_EXPIRED: 'Chỉ có thể sửa tin nhắn trong 15 phút sau khi gửi.',
+  RECALL_WINDOW_EXPIRED: 'Chỉ có thể thu hồi tin nhắn trong 24 giờ sau khi gửi.',
+  INVALID_REPLY: 'Tin nhắn được trả lời không thuộc cuộc trò chuyện này.',
+  FILE_REQUIRED: 'Vui lòng chọn tệp.',
+  FILE_TYPE_NOT_ALLOWED: 'Không được gửi tệp thực thi (.exe, .bat, .sh…).',
+  UPLOAD_ERROR: 'Không tải được tệp lên (tệp quá lớn hoặc không hợp lệ).',
+  // Cuộc gọi
   CALL_NOT_FOUND: 'Cuộc gọi không còn tồn tại.',
-  CALL_INVALID_STATE: 'Cuộc gọi đã thay đổi trạng thái. Vui lòng thử lại.',
-  CALL_BUSY: 'Người nhận đang bận.',
-  CALL_TIMEOUT: 'Cuộc gọi đã hết thời gian chờ.',
-  CALL_ALREADY_ANSWERED: 'Cuộc gọi đã được trả lời trên thiết bị khác.',
-  E2EE_KEYS_UNAVAILABLE: 'Người nhận chưa bật trò chuyện bí mật',
-  E2EE_DECRYPT_FAILED: 'Không thể hiển thị nội dung tin nhắn này.',
+  SOCKET_ERROR: 'Không thực hiện được thao tác. Vui lòng thử lại.',
   SERVICE_UNAVAILABLE: 'Dịch vụ tạm thời gián đoạn. Vui lòng thử lại sau.',
-  INTERNAL_ERROR: UNKNOWN_ERROR_MESSAGE,
+  INTERNAL_SERVER_ERROR: UNKNOWN_ERROR_MESSAGE,
 };
 
-const KNOWN = new Set<string>(Object.values(ErrorCode));
-
 export function errorMessage(code: string | undefined | null): string {
-  return code !== undefined && code !== null && KNOWN.has(code)
-    ? ERROR_MESSAGES[code as ErrorCode]
-    : UNKNOWN_ERROR_MESSAGE;
+  return (code && ERROR_MESSAGES[code]) || UNKNOWN_ERROR_MESSAGE;
 }

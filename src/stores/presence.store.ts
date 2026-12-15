@@ -1,26 +1,36 @@
-// client/src/stores/presence.store.ts — S.presence: trạng thái người đã subscribe (FR-PRES-001..003, ui_ux_spec.md §3.2,
-// §4.1 "Presence không xác định"). `degraded` → ẩn chấm online và dòng lastSeen.
-import type { PresenceEntry } from '@hustalo/shared';
+// client/src/stores/presence.store.ts — S.presence: ai đang online (server gửi `presence:list` khi kết nối, rồi
+// `presence:online` / `presence:offline` cho mọi client). `ready` = đã nhận danh sách đầu tiên của kết nối hiện tại;
+// chưa ready → coi như không biết (ẩn chấm online).
+import type { PresenceEntry } from '../lib/api/contract';
 import { create } from 'zustand';
 
 interface PresenceState {
   users: Record<string, PresenceEntry>;
-  degraded: boolean;
-  applySnapshot: (users: PresenceEntry[], degraded: boolean) => void;
+  ready: boolean;
+  /** Danh sách đầy đủ người đang online: người không có trong danh sách → OFFLINE (giữ lastSeenAt đã biết). */
+  applyOnlineList: (onlineUserIds: readonly string[]) => void;
   applyUpdate: (entry: PresenceEntry) => void;
   reset: () => void;
 }
 
 export const usePresenceStore = create<PresenceState>((set) => ({
   users: {},
-  degraded: false,
-  applySnapshot: (users, degraded) => {
-    set((s) => ({ degraded, users: { ...s.users, ...Object.fromEntries(users.map((u) => [u.userId, u])) } }));
+  ready: false,
+  applyOnlineList: (onlineUserIds) => {
+    set((s) => {
+      const online = new Set(onlineUserIds);
+      const users: Record<string, PresenceEntry> = {};
+      for (const [id, e] of Object.entries(s.users)) {
+        if (!online.has(id)) users[id] = { ...e, status: 'OFFLINE' };
+      }
+      for (const id of online) users[id] = { userId: id, status: 'ONLINE', lastSeenAt: s.users[id]?.lastSeenAt ?? null };
+      return { users, ready: true };
+    });
   },
   applyUpdate: (entry) => {
     set((s) => ({ users: { ...s.users, [entry.userId]: entry } }));
   },
   reset: () => {
-    set({ users: {}, degraded: false });
+    set({ users: {}, ready: false });
   },
 }));

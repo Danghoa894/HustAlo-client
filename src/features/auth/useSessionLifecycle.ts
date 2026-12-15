@@ -1,12 +1,10 @@
-// client/src/features/auth/useSessionLifecycle.ts — vòng đời phiên phía client (kiến trúc §7(a), D-18; ui_ux_spec.md §3.9, §4.1):
+// client/src/features/auth/useSessionLifecycle.ts — vòng đời phiên phía client:
 // - có token → socket.connect(); token đổi → disconnect + connect (handshake đọc token mới); hết phiên → disconnect.
 // - refresh chủ động trước exp ACCESS_TOKEN_REFRESH_SKEW_S.
-// - session:expired / connect_error TOKEN_EXPIRED → refresh; refresh 401 → SessionModal EXPIRED.
-// - session:revoked: LOGOUT → /login không modal; lý do khác → SessionModal.
-import { ACCESS_TOKEN_REFRESH_SKEW_S, EVENTS, type SessionRevokeReason } from '@hustalo/shared';
+// - connect_error INVALID_ACCESS_TOKEN / AUTH_REQUIRED (io.use của server) → refresh một lần cho mỗi token;
+//   refresh thất bại → SessionModal EXPIRED.
+import { ACCESS_TOKEN_REFRESH_SKEW_S } from '../../lib/api/contract';
 import { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { queryClient } from '../../lib/api/queryClient';
 import { refreshAccessToken } from '../../lib/api/refresh';
 import { bindConnectionState, socket } from '../../lib/socket/socket';
 import { useAuthStore } from '../../stores/auth.store';
@@ -17,17 +15,18 @@ async function recover(): Promise<void> {
     const token = await refreshAccessToken();
     if (!token) useAuthStore.getState().endSession('EXPIRED');
   } catch {
-    // Lỗi mạng/503: giữ phiên; socket tự reconnect và gặp lại TOKEN_EXPIRED thì thử lần nữa.
+    // Lỗi mạng/5xx: giữ phiên; socket tự reconnect và gặp lại lỗi xác thực thì thử lần nữa.
   }
 }
 
+const AUTH_ERRORS = new Set(['INVALID_ACCESS_TOKEN', 'AUTH_REQUIRED']);
+
 export function useSessionLifecycle(): void {
-  const navigate = useNavigate();
   const token = useAuthStore((s) => s.accessToken);
   const expiresAt = useAuthStore((s) => s.expiresAt);
   const prevToken = useRef<string | null>(null);
-  /** Token đã dùng cho lần phục hồi sau connect_error UNAUTHENTICATED — tránh vòng lặp refresh vô hạn. */
-  const unauthRecoveredFor = useRef<string | null>(null);
+  /** Token đã dùng cho lần phục hồi sau connect_error — tránh vòng lặp refresh vô hạn. */
+  const recoveredFor = useRef<string | null>(null);
 
   useEffect(() => bindConnectionState(socket), []);
 
@@ -53,47 +52,27 @@ export function useSessionLifecycle(): void {
   }, [token, expiresAt]);
 
   useEffect(() => {
-    const onExpired = () => {
+    const onConnectError = (err: Error) => {
+      if (!AUTH_ERRORS.has(err.message)) return;
+      const current = useAuthStore.getState().accessToken;
+      if (!current) return;
       useSocketStore.getState().setConnectionState('expired');
-      void recover();
-    };
-    const onRevoked = ({ reason }: { reason: SessionRevokeReason }) => {
-      if (reason === 'LOGOUT') {
-        useAuthStore.getState().signOut();
-        queryClient.clear();
-        void navigate('/login', { replace: true });
+      if (recoveredFor.current === current) {
+        useAuthStore.getState().endSession('EXPIRED');
         return;
       }
-      useAuthStore.getState().endSession(reason);
-    };
-    const onConnectError = (err: Error) => {
-      if (err.message === 'TOKEN_EXPIRED') {
-        void recover();
-      } else if (err.message === 'UNAUTHENTICATED') {
-        const current = useAuthStore.getState().accessToken;
-        if (!current) return;
-        if (unauthRecoveredFor.current === current) {
-          useAuthStore.getState().endSession('EXPIRED');
-          return;
-        }
-        unauthRecoveredFor.current = current;
-        void recover();
-      }
+      recoveredFor.current = current;
+      void recover();
     };
     const onDisconnect = (reason: string) => {
-      // Server ngắt (vd. sau session:expired 5 s) không tự reconnect → refresh rồi connect lại theo token mới.
+      // Server chủ động ngắt không tự reconnect → refresh rồi connect lại theo token mới.
       if (reason === 'io server disconnect' && useAuthStore.getState().accessToken) void recover();
     };
-
-    socket.on(EVENTS.SESSION_EXPIRED, onExpired);
-    socket.on(EVENTS.SESSION_REVOKED, onRevoked);
     socket.on('connect_error', onConnectError);
     socket.on('disconnect', onDisconnect);
     return () => {
-      socket.off(EVENTS.SESSION_EXPIRED, onExpired);
-      socket.off(EVENTS.SESSION_REVOKED, onRevoked);
       socket.off('connect_error', onConnectError);
       socket.off('disconnect', onDisconnect);
     };
-  }, [navigate]);
+  }, []);
 }

@@ -1,6 +1,6 @@
 // client/src/features/chat/TypingIndicator.tsx — 3 chấm + chữ "đang soạn tin…" (ui_ux_spec.md §3.3, §6.2):
 // GROUP kèm tên ("{A}, {B} đang soạn tin…" / "Nhiều người đang soạn tin…"); aria-live polite riêng.
-import type { Conversation } from '@hustalo/shared';
+import type { Conversation } from '../../lib/api/contract';
 import { useTypingStore } from '../../stores/typing.store';
 import { typingText } from '../presence/presence-text';
 

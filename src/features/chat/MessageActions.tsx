@@ -1,30 +1,40 @@
-// client/src/features/chat/MessageActions.tsx — menu "Sao chép", "Sửa", "Thu hồi" của bubble (ui_ux_spec.md §3.3).
-// "Sửa"/"Thu hồi" chỉ khi canEditOrRecall theo giờ server ước lượng; "Thu hồi" hỏi xác nhận.
-// `open`/`onOpenChange`: MessageBubble mở menu bằng nhấn giữ, chuột phải, Shift+F10 (useMessageMenuTrigger, EC-MSG-018).
+// client/src/features/chat/MessageActions.tsx — menu "Trả lời", "Sao chép", "Sửa", "Thu hồi" của bubble.
+// "Sửa" (tin TEXT của mình, ≤ 15 phút) và "Thu hồi" (tin của mình, ≤ 24 giờ) theo giờ server ước lượng; "Thu hồi" hỏi
+// xác nhận. `open`/`onOpenChange`: MessageBubble mở menu bằng nhấn giữ, chuột phải, Shift+F10.
 // Nút MoreHorizontal hiện khi hover/focus; menu đang mở thì nút cũng hiện (focus nằm trong menu).
-import type { Message } from '@hustalo/shared';
 import { useState } from 'react';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Menu, type MenuItem } from '../../components/ui/Menu';
 import { vi } from '../../i18n/vi';
+import type { Message } from '../../lib/api/contract';
 import { serverNow } from '../../lib/time/server-clock';
-import { canEditOrRecall } from './message-state';
+import { canEdit, canRecall } from './message-state';
 
 export interface MessageActionsProps {
   message: Message;
   meId: string;
   onEdit: (m: Message) => void;
   onRecall: (m: Message) => Promise<boolean>;
+  onReply: (m: Message) => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
-export function MessageActions({ message, meId, onEdit, onRecall, open, onOpenChange }: MessageActionsProps) {
+export function MessageActions({ message, meId, onEdit, onRecall, onReply, open, onOpenChange }: MessageActionsProps) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const own = canEditOrRecall(message, meId, serverNow());
+  const now = serverNow();
   const items: MenuItem[] = [];
-  if (message.content !== null && message.deletedAt === null) {
+  const live = message.recalledAt === null && message.type !== 'SYSTEM';
+  if (live) {
+    items.push({
+      label: vi.chat.reply,
+      onSelect: () => {
+        onReply(message);
+      },
+    });
+  }
+  if (live && message.content) {
     items.push({
       label: vi.chat.copy,
       onSelect: () => {
@@ -34,16 +44,15 @@ export function MessageActions({ message, meId, onEdit, onRecall, open, onOpenCh
       },
     });
   }
-  if (own) {
-    // Tin SECRET (có ciphertext) không sửa được — chỉ thu hồi (FR-CHAT-007, D-16, EC-MSG-017).
-    if (message.ciphertext === null) {
-      items.push({
-        label: vi.chat.edit,
-        onSelect: () => {
-          onEdit(message);
-        },
-      });
-    }
+  if (canEdit(message, meId, now)) {
+    items.push({
+      label: vi.chat.edit,
+      onSelect: () => {
+        onEdit(message);
+      },
+    });
+  }
+  if (canRecall(message, meId, now)) {
     items.push({
       label: vi.chat.recall,
       danger: true,

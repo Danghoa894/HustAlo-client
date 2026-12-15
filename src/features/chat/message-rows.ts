@@ -3,11 +3,12 @@
 // - Gom nhóm bubble: cùng senderId, cách nhau ≤ 5 phút, không có ngăn ngày/SYSTEM ở giữa.
 // - Bubble PENDING/FAILED của outbox luôn nằm sau tin đã có createdAt server, theo thời gian tạo cục bộ; ẩn khi tin
 //   server cùng clientMessageId đã có (message:new tới trước ACK).
-// - Trạng thái tin của mình: DIRECT theo receipt; GROUP theo cursor của mọi thành viên khác (FR-CHAT-004).
-import type { Conversation, Message } from '@hustalo/shared';
+// - Trạng thái tin của mình theo cursor của mọi thành viên khác: lastReadMessageId (server lưu qua message:seen) và
+//   lastDeliveredMessageId (chỉ biết từ event message:delivered trong phiên).
+import type { Conversation, Message } from '../../lib/api/contract';
 import type { OutboxItem } from '../../lib/outbox/outbox.db';
 import { dayKey } from '../../lib/time/format';
-import { ownStatus, type OwnStatus } from './message-state';
+import type { OwnStatus } from './message-state';
 
 export const GROUP_GAP_MS = 5 * 60_000;
 
@@ -33,7 +34,7 @@ export function buildRows(
       rows.push({ kind: 'date', key: `d-${day}`, iso: m.createdAt });
       lastDay = day;
     }
-    if (!unreadPlaced && m.senderId !== meId && m.type === 'TEXT' && unreadAfterId !== null && m.id > unreadAfterId) {
+    if (!unreadPlaced && m.senderId !== meId && m.type !== 'SYSTEM' && unreadAfterId !== null && m.id > unreadAfterId) {
       rows.push({ kind: 'unread', key: 'unread' });
       unreadPlaced = true;
     }
@@ -61,7 +62,7 @@ export function buildRows(
 }
 
 function sameGroup(a: Message | undefined, b: Message | undefined): boolean {
-  if (!a || !b || a.type !== 'TEXT' || b.type !== 'TEXT' || a.senderId !== b.senderId) return false;
+  if (!a || !b || a.type === 'SYSTEM' || b.type === 'SYSTEM' || a.senderId !== b.senderId) return false;
   if (dayKey(a.createdAt) !== dayKey(b.createdAt)) return false;
   return Date.parse(b.createdAt) - Date.parse(a.createdAt) <= GROUP_GAP_MS;
 }
@@ -69,9 +70,8 @@ function sameGroup(a: Message | undefined, b: Message | undefined): boolean {
 /** Cursor `c` đã tới (≥) tin `id`. ObjectId do server cấp tăng theo thời gian tạo. */
 const reached = (c: string | null, id: string) => c !== null && c >= id;
 
-/** Trạng thái tin của mình: DIRECT/SECRET theo receipt; GROUP khi mọi thành viên khác đã nhận/đọc. */
+/** Trạng thái tin của mình: READ/DELIVERED khi mọi thành viên khác đã xem/nhận. */
 export function statusOf(m: Message, conversation: Conversation, meId: string): OwnStatus {
-  if (conversation.type !== 'GROUP') return ownStatus(m);
   const others = conversation.members.filter((x) => x.userId !== meId);
   if (others.length === 0) return 'SENT';
   if (others.every((x) => reached(x.lastReadMessageId, m.id))) return 'READ';

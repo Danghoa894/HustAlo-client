@@ -1,7 +1,7 @@
 // client/src/features/conversations/ConversationSearch.tsx — ô tìm kiếm danh sách chat (ui_ux_spec.md §3.2):
-// ≥ 2 ký tự (debounce 300 ms) → "Cuộc trò chuyện" (lọc cục bộ, bỏ dấu) + "Người dùng" (/users/search);
-// chọn người dùng → tạo DIRECT; Esc xóa ô tìm kiếm.
-import { normalizeForSearch, USER_SEARCH_MIN_QUERY, type UserPublic } from '@hustalo/shared';
+// ≥ 2 ký tự (debounce 300 ms) → "Cuộc trò chuyện" (lọc cục bộ, bỏ dấu) + "Người dùng" (GET /users?keyword=);
+// chọn người dùng → mở/tạo DIRECT; Esc xóa ô tìm kiếm.
+import { normalizeForSearch, USER_SEARCH_MIN_QUERY, type UserPublic } from '../../lib/api/contract';
 import { Search } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { Avatar } from '../../components/ui/Avatar';
@@ -16,7 +16,7 @@ import { useUserSearch } from './useUserSearch';
 export function UserRow({ user, action }: { user: UserPublic; action?: ReactNode }) {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3">
-      <Avatar name={user.displayName} size={40} />
+      <Avatar name={user.displayName} src={user.avatarUrl} size={40} />
       <span className="flex min-w-0 flex-1 flex-col text-left">
         <span dir="auto" className="truncate text-base text-text">
           {user.displayName}
@@ -68,7 +68,7 @@ export function SearchResults({ query, onDone }: { query: string; onDone: () => 
   if (query.trim().length < USER_SEARCH_MIN_QUERY) return null;
 
   const needle = normalizeForSearch(query);
-  const convs = (list.data?.pages.flatMap((p) => p.items) ?? []).filter((c) =>
+  const convs = (list.data ?? []).filter((c) =>
     normalizeForSearch(conversationName(c)).includes(needle),
   );
   const pending = !enabled || isFetching;

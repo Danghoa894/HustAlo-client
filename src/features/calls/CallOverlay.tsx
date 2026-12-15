@@ -10,7 +10,7 @@ import { OutgoingCallScreen } from './OutgoingCallScreen';
 import { useCallActions } from './useCallController';
 
 const isOutgoing = (c: ActiveCall) =>
-  c.role === 'caller' && (c.callId === null || c.status === null || c.status === 'INITIATED' || c.status === 'RINGING');
+  c.role === 'caller' && (c.callId === null || c.status === null || c.status === 'RINGING');
 
 export function CallOverlay() {
   const call = useCallStore((s) => s.call);

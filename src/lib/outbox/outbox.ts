@@ -1,7 +1,7 @@
 // client/src/lib/outbox/outbox.ts — hàng đợi gửi tin (FR-CHAT-006, kiến trúc §7(b) nhánh lỗi):
 // - Tối đa CLIENT_OUTBOX_MAX tin PENDING/FAILED mỗi user; đầy → không nhận tin mới (EC-MSG-007).
 // - Mỗi hội thoại gửi tuần tự theo thứ tự tạo, tối đa 1 tin in-flight; các hội thoại chạy song song.
-// - ACK timeout / SERVICE_UNAVAILABLE / RATE_LIMITED / mất kết nối → giữ PENDING, thử lại cùng clientMessageId theo
+// - ACK timeout / RATE_LIMITED / lỗi tạm thời / mất kết nối → giữ PENDING, thử lại cùng clientMessageId theo
 //   backoff 1s, 2s, 4s, 8s rồi nhân đôi, trần OUTBOX_RETRY_MAX_DELAY_MS. Lỗi vĩnh viễn → FAILED ngay.
 // - Quá OUTBOX_MAX_AGE_MS chưa gửi được → FAILED. "Thử lại" gửi lại cùng clientMessageId; "Xóa" bỏ tin.
 import {
@@ -9,19 +9,18 @@ import {
   OUTBOX_MAX_AGE_MS,
   OUTBOX_RETRY_BACKOFF_MS,
   OUTBOX_RETRY_MAX_DELAY_MS,
-} from '@hustalo/shared';
-import type { AckResponse, ErrorCode, Message } from '@hustalo/shared';
+} from '../api/contract';
+import type { AckResponse, ErrorCode, Message, MessageFile } from '../api/contract';
 import type { OutboxItem, OutboxStorage } from './outbox.db';
 
+/** Lỗi không thử lại được (ApiError code của hustalo-server trả qua ACK message:send). */
 export const PERMANENT_ERRORS: ReadonlySet<ErrorCode> = new Set([
   'VALIDATION_ERROR',
-  'NOT_A_MEMBER',
-  'NOT_FOUND',
-  'USER_BLOCKED',
-  'FORBIDDEN',
-  'E2EE_KEYS_UNAVAILABLE',
-  // message:send chỉ trả CONFLICT cho SECRET, sau khi secret-send đã tự mã hóa lại 2 lần (EC-E2EE-008).
-  'CONFLICT',
+  'SOCKET_ERROR', // ZodError của socketMessageSchema không có code → server trả SOCKET_ERROR
+  'CONVERSATION_FORBIDDEN',
+  'INVALID_REPLY',
+  'INVALID_ID',
+  'DUPLICATE_VALUE',
 ]);
 
 /** Độ trễ trước lần thử thứ `attempt` (bắt đầu từ 1). */
@@ -32,7 +31,8 @@ export function backoffDelay(attempt: number): number {
   return Math.min(last * 2 ** (attempt - OUTBOX_RETRY_BACKOFF_MS.length), OUTBOX_RETRY_MAX_DELAY_MS);
 }
 
-export type SendAck = AckResponse<{ message: Message; duplicate: boolean }>;
+/** ACK message:send: `data` là document tin nhắn đã map (chat-runtime map trước khi trả cho outbox). */
+export type SendAck = AckResponse<Message>;
 
 export interface OutboxOptions {
   userId: string;
@@ -41,7 +41,7 @@ export interface OutboxOptions {
   send: (item: OutboxItem) => Promise<SendAck>;
   isOnline: () => boolean;
   onSent?: (item: OutboxItem, message: Message) => void;
-  /** Lỗi vĩnh viễn (ví dụ USER_BLOCKED → tải lại hội thoại để composer đổi sang BlockedComposerNotice, AC-033). */
+  /** Lỗi vĩnh viễn (ví dụ CONVERSATION_FORBIDDEN → tải lại hội thoại). */
   onFailed?: (item: OutboxItem, code: ErrorCode) => void;
   onChange?: (items: OutboxItem[]) => void;
 }
@@ -62,14 +62,20 @@ export class Outbox {
     this.changed();
   }
 
-  async enqueue(conversationId: string, content: string, opts: { peerId?: string } = {}): Promise<'QUEUED' | 'FULL'> {
+  async enqueue(
+    conversationId: string,
+    content: string,
+    opts: { type?: OutboxItem['type']; file?: MessageFile; replyToMessageId?: string } = {},
+  ): Promise<'QUEUED' | 'FULL'> {
     if (this.list.length >= CLIENT_OUTBOX_MAX) return 'FULL';
     const item: OutboxItem = {
-      ...(opts.peerId ? { peerId: opts.peerId } : {}),
       clientMessageId: crypto.randomUUID(),
       userId: this.opts.userId,
       conversationId,
       content,
+      type: opts.type ?? 'TEXT',
+      ...(opts.file ? { file: opts.file } : {}),
+      ...(opts.replyToMessageId ? { replyToMessageId: opts.replyToMessageId } : {}),
       status: 'PENDING',
       error: null,
       createdLocalAt: Date.now(),
@@ -131,7 +137,7 @@ export class Outbox {
 
     if (res?.ok) {
       await this.remove(item.clientMessageId);
-      this.opts.onSent?.(item, res.data.message);
+      this.opts.onSent?.(item, res.data);
       this.flush();
       return;
     }

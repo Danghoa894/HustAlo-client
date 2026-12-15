@@ -178,7 +178,7 @@ export function InCallScreen({ call }: { call: ActiveCall }) {
           )
         ) : (
           <div className="flex flex-col items-center gap-3 text-white">
-            <Avatar name={call.peer.displayName} size={120} />
+            <Avatar name={call.peer.displayName} src={call.peer.avatarUrl} size={120} />
             <h2 className="text-2xl font-semibold" dir="auto">
               {call.peer.displayName}
             </h2>

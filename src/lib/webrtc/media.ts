@@ -3,7 +3,7 @@
 //   callType VIDEO, cảnh báo CAMERA_* (EC-CALL-MEDIA-002/005/013). Lỗi quyền hoặc lỗi micro: dừng (MediaError).
 // - requestMedia trả { promise, cancel }: cuộc gọi kết thúc khi getUserMedia còn chờ → stream đến muộn bị stop ngay
 //   (EC-CALL-MEDIA-012) và promise reject ABORTED.
-import type { CallType } from '@hustalo/shared';
+import type { CallType } from '../api/contract';
 
 export type MediaErrorKind =
   | 'PERMISSION_DENIED'
@@ -98,7 +98,7 @@ export function requestMedia(
   };
 
   const run = async (): Promise<AcquiredMedia> => {
-    if (callType === 'VOICE' || opts.audioOnly) return audioOnly(null);
+    if (callType === 'AUDIO' || opts.audioOnly) return audioOnly(null);
     try {
       return { stream: await take({ audio: true, video: HD }), video: true, warning: null };
     } catch (err) {

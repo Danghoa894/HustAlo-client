@@ -1,4 +1,4 @@
-import type { Conversation, Message } from '@hustalo/shared';
+import type { Conversation, Message } from '../../lib/api/contract';
 import { describe, expect, it } from 'vitest';
 import type { OutboxItem } from '../../lib/outbox/outbox.db';
 import { formatDayDivider } from '../../lib/time/format';
@@ -15,22 +15,20 @@ function msg(senderId: string, createdAt: string, over: Partial<Message> = {}): 
     id: `6500000000000000000000${String(seq).padStart(2, '0')}`,
     conversationId: 'f'.repeat(24),
     senderId,
-    sender: { id: senderId, displayName: senderId === ME ? 'Alice' : 'Bob' },
-    senderDeviceId: null,
+    sender: { id: senderId, displayName: senderId === ME ? 'Alice' : 'Bob', avatarUrl: null },
     clientMessageId: null,
     type: 'TEXT',
     content: 'hi',
-    ciphertext: null,
-    system: null,
-    receipt: null,
+    file: null,
+    replyToMessageId: null,
     createdAt,
     editedAt: null,
-    deletedAt: null,
+    recalledAt: null,
     ...over,
   };
 }
 
-describe('features/chat/message-rows (ui_ux_spec.md §3.3)', () => {
+describe('features/chat/message-rows', () => {
   it('gom nhóm cùng người gửi ≤ 5 phút; SYSTEM và ngăn ngày cắt nhóm', () => {
     const a = msg(BOB, '2026-10-20T09:00:00.000Z');
     const b = msg(BOB, '2026-10-20T09:04:00.000Z');
@@ -73,6 +71,21 @@ describe('features/chat/message-rows (ui_ux_spec.md §3.3)', () => {
     expect(formatDayDivider(new Date(2026, 9, 30, 8).toISOString(), now)).toBe('Hôm nay');
     expect(formatDayDivider(new Date(2026, 9, 29, 23).toISOString(), now)).toBe('Hôm qua');
     expect(formatDayDivider(new Date(2026, 9, 19, 10).toISOString(), now)).toBe('Thứ Hai, 19/10/2026');
+  });
+
+  it('DIRECT: trạng thái theo cursor của người kia (delivered từ event phiên, read lưu ở server)', () => {
+    const m = msg(ME, '2026-10-20T09:00:00.000Z');
+    const conv = (d: string | null, r: string | null) =>
+      ({
+        type: 'DIRECT',
+        members: [
+          { userId: ME, lastDeliveredMessageId: null, lastReadMessageId: m.id },
+          { userId: BOB, lastDeliveredMessageId: d, lastReadMessageId: r },
+        ],
+      }) as unknown as Conversation;
+    expect(statusOf(m, conv(null, null), ME)).toBe('SENT');
+    expect(statusOf(m, conv(m.id, null), ME)).toBe('DELIVERED');
+    expect(statusOf(m, conv(null, m.id), ME)).toBe('READ');
   });
 
   it('GROUP: ✓✓ khi mọi thành viên khác đã nhận, ✓✓ xanh khi đã đọc; "Đã xem bởi X/Y"', () => {

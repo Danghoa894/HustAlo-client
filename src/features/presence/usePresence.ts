@@ -1,21 +1,13 @@
-// client/src/features/presence/usePresence.ts — theo dõi presence của các user đang hiển thị (FR-PRES-003) và đọc trạng
-// thái từ S.presence. `degraded` → coi như không biết (không chấm online, không lastSeen — ui_ux_spec.md §4.1).
-import type { PresenceEntry } from '@hustalo/shared';
-import { useEffect } from 'react';
+// client/src/features/presence/usePresence.ts — đọc trạng thái online của một user từ S.presence. Chưa nhận danh sách
+// online (đang kết nối lại) → null (không chấm online). Offline mà chưa nhận presence:offline trong phiên → dùng
+// `fallbackLastSeenAt` (lastSeenAt từ dữ liệu REST của user).
+import type { PresenceEntry } from '../../lib/api/contract';
 import { usePresenceStore } from '../../stores/presence.store';
-import { watchPresence } from './presence-runtime';
 
-/** Đăng ký theo dõi `ids` (id rỗng bị bỏ). */
-export function useWatchPresence(ids: readonly string[]): void {
-  const key = ids.filter(Boolean).join(',');
-  useEffect(() => {
-    if (key) watchPresence(key.split(','));
-  }, [key]);
-}
-
-/** Trạng thái của `userId`; null khi chưa biết hoặc presence đang degraded. */
-export function usePresence(userId: string | undefined): PresenceEntry | null {
+export function usePresence(userId: string | undefined, fallbackLastSeenAt: string | null = null): PresenceEntry | null {
   const entry = usePresenceStore((s) => (userId ? s.users[userId] : undefined));
-  const degraded = usePresenceStore((s) => s.degraded);
-  return degraded || !entry ? null : entry;
+  const ready = usePresenceStore((s) => s.ready);
+  if (!userId || !ready) return null;
+  if (entry?.status === 'ONLINE') return entry;
+  return { userId, status: 'OFFLINE', lastSeenAt: entry?.lastSeenAt ?? fallbackLastSeenAt };
 }

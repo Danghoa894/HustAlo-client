@@ -1,27 +1,44 @@
-// client/src/features/chat/useSendMessage.ts — gửi qua outbox (FR-CHAT-006); outbox đầy → toast warning, nội dung
-// giữ trong ô nhập (EC-MSG-007). Sửa/thu hồi: message:edit / message:delete; FORBIDDEN → toast hết hạn 15 phút.
-import { EVENTS, normalizeMessageText } from '@hustalo/shared';
-import type { AckResponse, Message } from '@hustalo/shared';
+// client/src/features/chat/useSendMessage.ts — gửi tin qua outbox (`message:send`); outbox đầy → toast warning, nội
+// dung giữ trong ô nhập. Tệp/ảnh: kiểm tra (≤ 25 MB, không phải tệp thực thi) → POST /uploads → gửi tin IMAGE (mime
+// image/*) hoặc FILE kèm metadata server trả. Sửa: PATCH /messages/:id; thu hồi: POST /messages/:id/revoke — server
+// phát message:updated / message:recalled cho cả phòng, kết quả REST được hợp nhất ngay vào cache.
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { errorMessage } from '../../i18n/errors';
 import { vi } from '../../i18n/vi';
-import { emitWithAck } from '../../lib/socket/emit';
+import {
+  FORBIDDEN_FILE_PATTERN,
+  MAX_FILE_SIZE_BYTES,
+  normalizeMessageText,
+  type Message,
+} from '../../lib/api/contract';
+import { ApiError } from '../../lib/api/http';
 import { useUiStore } from '../../stores/ui.store';
 import { getOutbox } from './chat-runtime';
-import { mergeIntoCache } from './messages.api';
+import { mergeIntoCache, messagesApi } from './messages.api';
 
-/** `secretPeerId`: hội thoại SECRET → tin được mã hóa đầu-cuối lúc gửi (FR-E2EE-004). */
-export function useSendMessage(conversationId: string, secretPeerId?: string) {
+const codeOf = (err: unknown) => (err instanceof ApiError ? err.code : null);
+
+/** Lý do không gửi được tệp (null = hợp lệ). */
+export function fileProblem(file: File): string | null {
+  if (FORBIDDEN_FILE_PATTERN.test(file.name)) return errorMessage('FILE_TYPE_NOT_ALLOWED');
+  if (file.size > MAX_FILE_SIZE_BYTES) return vi.chat.fileTooLarge;
+  if (file.size === 0) return vi.chat.fileEmpty;
+  return null;
+}
+
+export function useSendMessage(conversationId: string) {
   const pushToast = useUiStore((s) => s.pushToast);
-  return useCallback(
-    async (raw: string): Promise<boolean> => {
+  const [uploading, setUploading] = useState(false);
+
+  const sendText = useCallback(
+    async (raw: string, replyTo?: Message | null): Promise<boolean> => {
       const outbox = getOutbox();
       if (!outbox) return false;
       const res = await outbox.enqueue(
         conversationId,
         normalizeMessageText(raw),
-        secretPeerId ? { peerId: secretPeerId } : {},
+        replyTo ? { replyToMessageId: replyTo.id } : {},
       );
       if (res === 'FULL') {
         pushToast('warning', vi.chat.outboxFull);
@@ -29,37 +46,64 @@ export function useSendMessage(conversationId: string, secretPeerId?: string) {
       }
       return true;
     },
-    [conversationId, secretPeerId, pushToast],
+    [conversationId, pushToast],
   );
+
+  const sendFile = useCallback(
+    async (file: File, replyTo?: Message | null): Promise<boolean> => {
+      const outbox = getOutbox();
+      if (!outbox) return false;
+      const problem = fileProblem(file);
+      if (problem) {
+        pushToast('error', problem);
+        return false;
+      }
+      setUploading(true);
+      try {
+        const uploaded = await messagesApi.upload(file);
+        const res = await outbox.enqueue(conversationId, '', {
+          type: uploaded.mimeType.startsWith('image/') ? 'IMAGE' : 'FILE',
+          file: { url: uploaded.url, name: uploaded.name, mimeType: uploaded.mimeType, size: uploaded.size },
+          ...(replyTo ? { replyToMessageId: replyTo.id } : {}),
+        });
+        if (res === 'FULL') {
+          pushToast('warning', vi.chat.outboxFull);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        pushToast('error', errorMessage(codeOf(err)));
+        return false;
+      } finally {
+        setUploading(false);
+      }
+    },
+    [conversationId, pushToast],
+  );
+
+  return { sendText, sendFile, uploading };
 }
 
 export function useMessageMutations(conversationId: string) {
   const queryClient = useQueryClient();
   const pushToast = useUiStore((s) => s.pushToast);
   const handle = useCallback(
-    async (run: () => Promise<AckResponse<{ message: Message }>>): Promise<boolean> => {
+    async (run: () => Promise<Message>): Promise<boolean> => {
       try {
-        const res = await run();
-        if (res.ok) {
-          mergeIntoCache(queryClient, conversationId, [res.data.message]);
-          return true;
-        }
-        pushToast('error', res.error.code === 'FORBIDDEN' ? vi.chat.editWindow : errorMessage(res.error.code));
-      } catch {
-        pushToast('error', errorMessage('SERVICE_UNAVAILABLE'));
+        const m = await run();
+        mergeIntoCache(queryClient, conversationId, [m]);
+        return true;
+      } catch (err) {
+        pushToast('error', errorMessage(codeOf(err)));
+        return false;
       }
-      return false;
     },
     [queryClient, conversationId, pushToast],
   );
   const edit = useCallback(
-    (messageId: string, raw: string) =>
-      handle(() => emitWithAck(EVENTS.MESSAGE_EDIT, { messageId, content: normalizeMessageText(raw) })),
+    (messageId: string, raw: string) => handle(() => messagesApi.edit(messageId, normalizeMessageText(raw))),
     [handle],
   );
-  const recall = useCallback(
-    (messageId: string) => handle(() => emitWithAck(EVENTS.MESSAGE_DELETE, { messageId })),
-    [handle],
-  );
+  const recall = useCallback((messageId: string) => handle(() => messagesApi.recall(messageId)), [handle]);
   return { edit, recall };
 }

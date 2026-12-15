@@ -1,7 +1,7 @@
-// client/src/features/conversations/useUserSearch.ts — Q['users','search',q] sau debounce 300 ms, chỉ khi q ≥ 2 ký tự
-// (ui_ux_spec.md §3.2; FR-USER-001 USER_SEARCH_MIN_QUERY), staleTime 30 s.
-import { USER_SEARCH_MIN_QUERY } from '@hustalo/shared';
+// client/src/features/conversations/useUserSearch.ts — Q['users','search',q] (GET /users?keyword=, server trả tối đa
+// 20 người, không gồm chính mình) sau debounce 300 ms, chỉ khi q ≥ 2 ký tự; staleTime 30 s.
 import { useQuery } from '@tanstack/react-query';
+import { USER_SEARCH_MIN_QUERY } from '../../lib/api/contract';
 import { useDebounced } from '../../lib/hooks/useDebounced';
 import { USER_SEARCH_STALE_MS, conversationKeys, conversationsApi } from './conversations.api';
 
@@ -16,5 +16,5 @@ export function useUserSearch(raw: string) {
     enabled,
     staleTime: USER_SEARCH_STALE_MS,
   });
-  return { q, enabled, users: query.data?.items ?? [], isFetching: query.isFetching };
+  return { q, enabled, users: query.data ?? [], isFetching: query.isFetching };
 }

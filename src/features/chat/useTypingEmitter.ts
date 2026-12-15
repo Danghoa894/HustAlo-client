@@ -1,8 +1,8 @@
 // client/src/features/chat/useTypingEmitter.ts — typing:start khi gõ, throttle TYPING_CLIENT_THROTTLE_MS (3 s);
-// typing:stop khi gửi tin, xóa hết nội dung hoặc ô nhập mất focus (FR-CHAT-005, AC-026). Lỗi typing không hiển thị.
-import { EVENTS, TYPING_CLIENT_THROTTLE_MS } from '@hustalo/shared';
+// typing:stop khi gửi tin, xóa hết nội dung hoặc ô nhập mất focus. Server không ack typing → gửi không chờ.
 import { useCallback, useEffect, useRef } from 'react';
-import { emitWithAck } from '../../lib/socket/emit';
+import { EVENTS, TYPING_CLIENT_THROTTLE_MS } from '../../lib/api/contract';
+import { emitFireAndForget } from '../../lib/socket/emit';
 import { socket } from '../../lib/socket/socket';
 
 export function useTypingEmitter(conversationId: string, now: () => number = () => Date.now()) {
@@ -11,7 +11,7 @@ export function useTypingEmitter(conversationId: string, now: () => number = () 
   const stop = useCallback(() => {
     if (lastStart.current === null) return;
     lastStart.current = null;
-    if (socket.connected) emitWithAck(EVENTS.TYPING_STOP, { conversationId }).catch(() => undefined);
+    emitFireAndForget(EVENTS.TYPING_STOP, { conversationId });
   }, [conversationId]);
 
   const onInput = useCallback(
@@ -24,7 +24,7 @@ export function useTypingEmitter(conversationId: string, now: () => number = () 
       if (lastStart.current !== null && t - lastStart.current < TYPING_CLIENT_THROTTLE_MS) return;
       if (!socket.connected) return;
       lastStart.current = t;
-      emitWithAck(EVENTS.TYPING_START, { conversationId }).catch(() => undefined);
+      emitFireAndForget(EVENTS.TYPING_START, { conversationId });
     },
     [conversationId, now, stop],
   );

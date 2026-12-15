@@ -1,6 +1,6 @@
 // Unit: call-controller (useCallController) — điều phối PeerSession ↔ socket ↔ call.store (kiến trúc §7(e)–(g), §8.6;
 // ui_ux_spec.md §3.5–3.7, §4.3–4.4). Socket, emit, media, PeerSession đều giả.
-import { CALL_MAX_ICE_RESTARTS, EVENTS, type CallState, type IceServersResponse } from '@hustalo/shared';
+import { CALL_MAX_ICE_RESTARTS, EVENTS, type CallState, type IceServersResponse } from '../../lib/api/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
 import { MediaError, type MediaRequest } from '../../lib/webrtc/media';

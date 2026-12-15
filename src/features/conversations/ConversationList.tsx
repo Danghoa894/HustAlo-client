@@ -1,22 +1,20 @@
-// client/src/features/conversations/ConversationList.tsx — Q['conversations'] (infinite), cuộn tới cuối tải trang tiếp,
-// ↑/↓ chuyển mục; skeleton 8 dòng / trống / lỗi (ui_ux_spec.md §3.2).
-import type { ConversationPage } from '@hustalo/shared';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+// client/src/features/conversations/ConversationList.tsx — Q['conversations']: GET /conversations (server trả toàn bộ,
+// sắp theo hoạt động mới nhất) ghép chi tiết từng hội thoại; ↑/↓ chuyển mục; skeleton / trống / lỗi.
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { KeyboardEvent } from 'react';
 import { Button } from '../../components/ui/Button';
-import { Spinner } from '../../components/ui/Spinner';
 import { vi } from '../../i18n/vi';
 import { useAuthStore } from '../../stores/auth.store';
-import { conversationKeys, conversationsApi } from './conversations.api';
-import { useWatchPresence } from '../presence/usePresence';
+import { conversationKeys, listSummaries } from './conversations.api';
 import { ConversationListItem } from './ConversationListItem';
 
 export function useConversationList() {
-  return useInfiniteQuery({
+  const queryClient = useQueryClient();
+  const meId = useAuthStore((s) => s.user?.id ?? '');
+  return useQuery({
     queryKey: conversationKeys.list,
-    queryFn: ({ pageParam }) => conversationsApi.list(pageParam),
-    initialPageParam: null as string | null,
-    getNextPageParam: (last: ConversationPage) => last.nextCursor,
+    queryFn: () => listSummaries(queryClient, meId),
+    enabled: meId !== '',
   });
 }
 
@@ -39,25 +37,6 @@ function Skeleton() {
 export function ConversationList({ onStartChat }: { onStartChat: () => void }) {
   const meId = useAuthStore((s) => s.user?.id ?? '');
   const q = useConversationList();
-  const sentinel = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q;
-  // Theo dõi presence peer DIRECT/SECRET đang có trong danh sách (FR-PRES-003).
-  const peers = (q.data?.pages ?? []).flatMap((p) =>
-    p.items.flatMap((c) => (c.type !== 'GROUP' && c.peer ? [c.peer.id] : [])),
-  );
-  useWatchPresence(peers);
-
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
-    });
-    io.observe(el);
-    return () => {
-      io.disconnect();
-    };
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   if (q.isPending) return <Skeleton />;
   if (q.isError) {
@@ -70,7 +49,7 @@ export function ConversationList({ onStartChat }: { onStartChat: () => void }) {
       </div>
     );
   }
-  const items = q.data.pages.flatMap((p) => p.items);
+  const items = q.data;
   if (items.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 p-6 text-center">
@@ -90,15 +69,10 @@ export function ConversationList({ onStartChat }: { onStartChat: () => void }) {
   };
 
   return (
-    <>
-      <ul role="list" aria-label={vi.conversations.sectionConversations} onKeyDown={onKeyDown}>
-        {items.map((c) => (
-          <ConversationListItem key={c.id} c={c} meId={meId} />
-        ))}
-      </ul>
-      <div ref={sentinel} className="flex justify-center p-2">
-        {isFetchingNextPage ? <Spinner size={20} /> : null}
-      </div>
-    </>
+    <ul role="list" aria-label={vi.conversations.sectionConversations} onKeyDown={onKeyDown}>
+      {items.map((c) => (
+        <ConversationListItem key={c.id} c={c} meId={meId} />
+      ))}
+    </ul>
   );
 }

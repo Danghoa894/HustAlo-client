@@ -1,7 +1,7 @@
-// client/src/features/chat/useReadReceipts.ts — message:read cho tin mới nhất của người khác chỉ khi tab hiển thị +
-// có focus + bubble đó nằm trong viewport ≥ 50% (EC-MSG-009, AC-042). Thiếu điều kiện → chờ visibilitychange / focus /
-// IntersectionObserver. ACK ok → unreadCount của dòng danh sách.
-import { EVENTS, type Message } from '@hustalo/shared';
+// client/src/features/chat/useReadReceipts.ts — `message:seen` { conversationId, messageId } cho tin mới nhất của người
+// khác chỉ khi tab hiển thị + có focus + bubble đó nằm trong viewport ≥ 50%. Thiếu điều kiện → chờ visibilitychange /
+// focus / IntersectionObserver. ACK ok (server lưu lastReadMessageId) → bỏ đánh dấu chưa đọc của dòng danh sách.
+import { EVENTS, type Message } from '../../lib/api/contract';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { emitWithAck } from '../../lib/socket/emit';
@@ -24,9 +24,9 @@ export function useReadReceipts(conversationId: string, messages: readonly Messa
       if (!inView || document.visibilityState !== 'visible' || !document.hasFocus()) return;
       if (sent.current !== null && sent.current >= latest) return;
       sent.current = latest;
-      emitWithAck(EVENTS.MESSAGE_READ, { conversationId, upToMessageId: latest })
+      emitWithAck(EVENTS.MESSAGE_SEEN, { conversationId, messageId: latest })
         .then((res) => {
-          if (res.ok) patchSummary(queryClient, conversationId, { unreadCount: res.data.unreadCount });
+          if (res.ok) patchSummary(queryClient, conversationId, { hasUnread: false, myLastReadMessageId: latest });
           else sent.current = null;
         })
         .catch(() => {

@@ -1,12 +1,23 @@
-import { EVENTS, type Conversation, type ConversationPage } from '@hustalo/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
+import { EVENTS, type Conversation, type ConversationSummary } from '../../lib/api/contract';
 import { useAuthStore } from '../../stores/auth.store';
 import { useSocketStore } from '../../stores/socket.store';
-import { errorResponse, jsonResponse, userMe } from '../../test/fixtures';
+import {
+  BOB_ID,
+  CONV_ID as CONV,
+  ME_ID as ME,
+  errorResponse,
+  groupConversation,
+  okResponse,
+  rawConversation,
+  summaryOf,
+  urlOf,
+  userMe,
+} from '../../test/fixtures';
 import type { FakeSocket } from '../../test/fake-socket';
 import { currentPath, renderPage } from '../../test/render';
 
@@ -17,37 +28,22 @@ vi.mock('../../lib/socket/socket', async () => {
   return { socket: fake.socket, bindConnectionState: () => () => undefined };
 });
 const emitMock = vi.hoisted(() => vi.fn(() => Promise.resolve({ ok: true })));
-vi.mock('../../lib/socket/emit', () => ({ emitWithAck: emitMock }));
+vi.mock('../../lib/socket/emit', () => ({ emitWithAck: emitMock, emitFireAndForget: vi.fn() }));
 
 const { ChatRoomPane } = await import('./ChatRoomPane');
 const { useConversationEvents } = await import('../conversations/useConversationEvents');
 
-const ME = userMe().id;
-const CONV = '6720a1b2c3d4e5f6012345aa';
-const group: Conversation = {
-  id: CONV,
-  type: 'GROUP',
-  title: 'Dự án',
-  createdBy: ME,
-  memberCount: 3,
-  members: [
-    {
-      userId: ME,
-      user: { id: ME, username: 'alice', displayName: 'Alice', avatarUrl: null },
-      role: 'MEMBER',
-      joinedAt: '2026-10-01T00:00:00.000Z',
-      lastDeliveredMessageId: null,
-      lastReadMessageId: null,
-    },
-  ],
-  lastMessageAt: '2026-10-28T00:00:00.000Z',
-  blockedByMe: false,
-  canMessage: true,
-  createdAt: '2026-10-28T00:00:00.000Z',
-  updatedAt: '2026-10-28T00:00:00.000Z',
-};
+const group: Conversation = groupConversation({ title: 'Dự án' });
+const serveGroup = (input: unknown) =>
+  Promise.resolve(
+    urlOf(input).endsWith(`/conversations/${CONV}`)
+      ? okResponse(rawConversation(group))
+      : urlOf(input).includes('/messages')
+        ? okResponse({ items: [], meta: { hasMore: false, nextCursor: null } })
+        : okResponse([]),
+  );
 
-describe('ChatRoomPane (ui_ux_spec.md §2, §3.3)', () => {
+describe('ChatRoomPane', () => {
   const fetchMock = vi.fn<typeof fetch>();
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
@@ -68,18 +64,18 @@ describe('ChatRoomPane (ui_ux_spec.md §2, §3.3)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('TC-SEC-001 API 404 → RoomNotFound; 403 NOT_A_MEMBER → "Bạn không còn là thành viên…"', async () => {
-    fetchMock.mockResolvedValueOnce(errorResponse(404, 'NOT_FOUND'));
+  it('TC-SEC-001 API 404 CONVERSATION_NOT_FOUND → RoomNotFound; 403 CONVERSATION_FORBIDDEN → "Bạn không còn là thành viên…"', async () => {
+    fetchMock.mockResolvedValueOnce(errorResponse(404, 'CONVERSATION_NOT_FOUND'));
     const { unmount } = open(CONV);
     expect(await screen.findByRole('heading', { name: t.chat.roomNotFound })).toBeInTheDocument();
     unmount();
-    fetchMock.mockResolvedValueOnce(errorResponse(403, 'NOT_A_MEMBER'));
+    fetchMock.mockResolvedValueOnce(errorResponse(403, 'CONVERSATION_FORBIDDEN'));
     open(CONV);
     expect(await screen.findByRole('heading', { name: t.chat.notMember })).toBeInTheDocument();
   });
 
   it('nhóm: header tên + "{n} thành viên"; vào room bằng conversation:join khi đã kết nối', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, group));
+    fetchMock.mockImplementation(serveGroup);
     open(CONV);
     expect(await screen.findByRole('heading', { name: 'Dự án' })).toBeInTheDocument();
     expect(screen.getByText(t.chat.memberCount(3))).toBeInTheDocument();
@@ -87,16 +83,11 @@ describe('ChatRoomPane (ui_ux_spec.md §2, §3.3)', () => {
   });
 
   it('EC-GROUP-007 bị xóa khi đang mở → modal "Bạn đã bị xóa khỏi nhóm {tên}" [Đóng] → /chats', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, group));
+    fetchMock.mockImplementation(serveGroup);
     open(CONV);
     await screen.findByRole('heading', { name: 'Dự án' });
     act(() => {
-      fake.socket.emit(EVENTS.CONVERSATION_MEMBER_REMOVED, {
-        conversationId: CONV,
-        userId: ME,
-        removedBy: '6720a1b2c3d4e5f601234562',
-        reason: 'REMOVED',
-      });
+      fake.socket.emit(EVENTS.CONVERSATION_MEMBER_REMOVED, { conversationId: CONV, userId: ME, removedBy: BOB_ID });
     });
     const dialog = screen.getByRole('dialog', { name: t.chat.removedFromGroup('Dự án') });
     fireEvent.click(screen.getByRole('button', { name: t.common.close }));
@@ -113,11 +104,12 @@ describe('useConversationEvents', () => {
     return null;
   }
 
-  it('conversation:updated → Q["conversation", id] mới; member-removed của mình → bỏ khỏi danh sách', async () => {
+  it('member_added → tải lại hội thoại; member_removed của mình → bỏ khỏi danh sách', async () => {
     useAuthStore.setState({ user: userMe() });
     const client = new QueryClient();
-    const summary = { id: CONV } as ConversationPage['items'][number];
-    client.setQueryData(['conversations'], { pages: [{ items: [summary], nextCursor: null }], pageParams: [null] });
+    const summary: ConversationSummary = summaryOf(group);
+    client.setQueryData(['conversations'], [summary]);
+    client.setQueryData(['conversation', CONV], group);
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
@@ -128,20 +120,14 @@ describe('useConversationEvents', () => {
       </QueryClientProvider>,
     );
     act(() => {
-      fake.socket.emit(EVENTS.CONVERSATION_UPDATED, { conversation: { ...group, title: 'Mới' }, change: 'TITLE' });
+      fake.socket.emit(EVENTS.CONVERSATION_MEMBER_ADDED, { conversationId: CONV, userIds: [BOB_ID], addedBy: ME });
     });
-    expect(client.getQueryData<Conversation>(['conversation', CONV])?.title).toBe('Mới');
+    expect(client.getQueryState(['conversation', CONV])?.isInvalidated).toBe(true);
     act(() => {
-      fake.socket.emit(EVENTS.CONVERSATION_MEMBER_REMOVED, {
-        conversationId: CONV,
-        userId: ME,
-        removedBy: ME,
-        reason: 'LEFT',
-      });
+      fake.socket.emit(EVENTS.CONVERSATION_MEMBER_REMOVED, { conversationId: CONV, userId: ME, removedBy: BOB_ID });
     });
     await waitFor(() => {
-      const list = client.getQueryData<{ pages: ConversationPage[] }>(['conversations']);
-      expect(list?.pages[0]?.items).toEqual([]);
+      expect(client.getQueryData<ConversationSummary[]>(['conversations'])).toEqual([]);
     });
   });
 });

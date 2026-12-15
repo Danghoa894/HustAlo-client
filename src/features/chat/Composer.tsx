@@ -1,15 +1,18 @@
-// client/src/features/chat/Composer.tsx — ô soạn tin (ui_ux_spec.md §3.3 bảng Composer):
-// - Enter gửi (trừ khi đang IME composition — bộ gõ tiếng Việt), Shift+Enter xuống dòng, Esc hủy sửa / bỏ focus.
-// - ↑ khi ô trống → sửa tin cuối của mình còn trong 15 phút (không áp dụng SECRET).
-// - Nút Gửi disabled khi rỗng sau chuẩn hóa (EC-MSG-001) hoặc > MESSAGE_MAX_LENGTH code point (EC-MSG-002);
-//   bộ đếm hiện khi còn ≤ 200 ký tự, vượt → màu danger.
+// client/src/features/chat/Composer.tsx — ô soạn tin:
+// - Enter gửi (trừ khi đang IME composition — bộ gõ tiếng Việt), Shift+Enter xuống dòng, Esc hủy sửa/trả lời / bỏ focus.
+// - ↑ khi ô trống → sửa tin TEXT cuối của mình còn trong 15 phút.
+// - Nút Gửi disabled khi rỗng sau chuẩn hóa hoặc > MESSAGE_MAX_LENGTH code point; bộ đếm hiện khi còn ≤ 200 ký tự.
+// - Nút đính kèm: chọn ảnh/tệp → tải lên rồi gửi (kèm trả lời nếu đang trả lời).
+// - Thanh "Đang trả lời {tên}" khi chọn "Trả lời" trên một tin.
 // - Nháp lưu sessionStorage['hustalo.draft.{conversationId}'].
-// - Typing (M4): typing:start throttle 3 s khi gõ; typing:stop khi gửi, xóa hết hoặc blur (không gửi khi đang sửa).
-import { MESSAGE_MAX_LENGTH, countCodePoints, normalizeMessageText, type Message } from '@hustalo/shared';
-import { SendHorizontal, X } from 'lucide-react';
+// - Typing: typing:start throttle 3 s khi gõ; typing:stop khi gửi, xóa hết hoặc blur (không gửi khi đang sửa).
+import { Paperclip, SendHorizontal, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { IconButton } from '../../components/ui/IconButton';
+import { Spinner } from '../../components/ui/Spinner';
 import { vi } from '../../i18n/vi';
+import { MESSAGE_MAX_LENGTH, countCodePoints, normalizeMessageText, type Message } from '../../lib/api/contract';
+import { messageSnippet } from './MessageContent';
 import { useTypingEmitter } from './useTypingEmitter';
 
 export const COUNTER_THRESHOLD = 200;
@@ -36,28 +39,34 @@ function writeDraft(id: string, text: string): void {
 export interface ComposerProps {
   conversationId: string;
   editing: Message | null;
+  replyingTo: Message | null;
   /** Tin cuối của mình còn sửa được (↑ khi ô trống). */
   lastEditable: Message | null;
-  onSend: (text: string) => Promise<boolean>;
+  uploading: boolean;
+  onSend: (text: string, replyTo: Message | null) => Promise<boolean>;
+  onSendFile: (file: File, replyTo: Message | null) => Promise<boolean>;
   onStartEdit: (m: Message) => void;
   onSaveEdit: (m: Message, text: string) => Promise<boolean>;
   onCancelEdit: () => void;
-  /** SECRET identity đổi và đã xác minh → khóa ô nhập với placeholder này (ui_ux_spec.md §3.3, AC-113). */
-  disabledReason?: string | null;
+  onCancelReply: () => void;
 }
 
 export function Composer({
   conversationId,
   editing,
+  replyingTo,
   lastEditable,
+  uploading,
   onSend,
+  onSendFile,
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
-  disabledReason = null,
+  onCancelReply,
 }: ComposerProps) {
   const [text, setText] = useState(() => readDraft(conversationId));
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const typing = useTypingEmitter(conversationId);
 
   useEffect(() => {
@@ -66,6 +75,10 @@ export function Composer({
       ref.current?.focus();
     }
   }, [editing]);
+
+  useEffect(() => {
+    if (replyingTo) ref.current?.focus();
+  }, [replyingTo]);
 
   useEffect(() => {
     if (!editing) writeDraft(conversationId, text);
@@ -81,7 +94,7 @@ export function Composer({
 
   const length = countCodePoints(normalizeMessageText(text));
   const remaining = MESSAGE_MAX_LENGTH - length;
-  const canSend = length > 0 && remaining >= 0 && disabledReason === null;
+  const canSend = length > 0 && remaining >= 0;
 
   const cancelEdit = () => {
     setText(readDraft(conversationId));
@@ -96,9 +109,11 @@ export function Composer({
       return;
     }
     const value = text;
+    const reply = replyingTo;
     setText('');
     typing.stop();
-    const ok = await onSend(value);
+    onCancelReply();
+    const ok = await onSend(value, reply);
     if (!ok) setText(value);
   };
 
@@ -108,6 +123,7 @@ export function Composer({
       void submit();
     } else if (e.key === 'Escape') {
       if (editing) cancelEdit();
+      else if (replyingTo) onCancelReply();
       else e.currentTarget.blur();
     } else if (e.key === 'ArrowUp' && text === '' && !editing && lastEditable) {
       e.preventDefault();
@@ -122,16 +138,54 @@ export function Composer({
           <span>{vi.chat.editing}</span>
           <IconButton label={vi.common.cancel} icon={<X size={16} aria-hidden="true" />} onClick={cancelEdit} />
         </div>
+      ) : replyingTo ? (
+        <div className="mb-1 flex items-center justify-between gap-2 rounded-md bg-surface-3 px-3 py-1 text-sm">
+          <span className="flex min-w-0 flex-col">
+            <span className="font-medium">{vi.chat.replyingTo(replyingTo.sender.displayName)}</span>
+            <span dir="auto" className="truncate text-text-secondary">
+              {messageSnippet(replyingTo)}
+            </span>
+          </span>
+          <IconButton
+            label={vi.chat.cancelReply}
+            icon={<X size={16} aria-hidden="true" />}
+            onClick={onCancelReply}
+          />
+        </div>
       ) : null}
       <div className="flex items-end gap-2">
+        {editing ? null : (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                const reply = replyingTo;
+                onCancelReply();
+                void onSendFile(file, reply);
+              }}
+            />
+            <IconButton
+              label={uploading ? vi.chat.uploading : vi.chat.attach}
+              icon={uploading ? <Spinner size={18} /> : <Paperclip size={20} aria-hidden="true" />}
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+            />
+          </>
+        )}
         <textarea
           ref={ref}
           rows={1}
           value={text}
           dir="auto"
           aria-label={vi.chat.composerLabel}
-          placeholder={disabledReason ?? vi.chat.composerPlaceholder}
-          disabled={disabledReason !== null}
+          placeholder={vi.chat.composerPlaceholder}
           onChange={(e) => {
             setText(e.target.value);
             if (!editing) typing.onInput(e.target.value);

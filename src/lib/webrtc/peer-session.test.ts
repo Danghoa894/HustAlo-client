@@ -2,7 +2,7 @@
 // (EC-CALL-SIG-007), xả candidate-queue (EC-CALL-SIG-008), grace 3 s cho 'disconnected' và restart ngay khi 'failed'
 // (EC-CALL-NET-002), setConfiguration trước ICE restart (EC-CALL-NET-005), track ended (EC-CALL-MEDIA-007),
 // đóng khi terminal (EC-CALL-NET-008), networkQuality (§8.4).
-import { ICE_DISCONNECTED_GRACE_MS, REMOTE_VIDEO_STALL_MS } from '@hustalo/shared';
+import { ICE_DISCONNECTED_GRACE_MS, REMOTE_VIDEO_STALL_MS } from '../api/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PeerSession, type PeerSessionDeps } from './peer-session';
 

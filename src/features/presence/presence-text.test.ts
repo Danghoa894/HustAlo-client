@@ -1,4 +1,4 @@
-import { TYPING_TTL_MS } from '@hustalo/shared';
+import { TYPING_TTL_MS } from '../../lib/api/contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTypingStore } from '../../stores/typing.store';
 import { formatLastSeen, typingText } from './presence-text';

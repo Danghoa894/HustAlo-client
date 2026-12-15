@@ -49,3 +49,16 @@ export function formatCallClock(sec: number): string {
   if (s < 3600) return formatDuration(s);
   return `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
 }
+
+/** Dung lượng tệp: "512 B", "12,3 KB", "4,5 MB". */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${String(bytes)} B`;
+  const units = ['KB', 'MB', 'GB'] as const;
+  let v = bytes / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} ${units[i] ?? 'GB'}`;
+}

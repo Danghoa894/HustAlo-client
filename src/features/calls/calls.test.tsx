@@ -1,6 +1,6 @@
 // Unit UI cuộc gọi (ui_ux_spec.md §3.2 tab Cuộc gọi, §3.3 nút gọi, §3.5–3.7, §4.3, §4.4). Controller giả: kiểm màn
 // hình đọc S.call đúng và gọi đúng hành động; logic điều phối nằm ở call-controller.test.ts.
-import type { CallPage, Conversation } from '@hustalo/shared';
+import type { CallPage, Conversation } from '../../lib/api/contract';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../stores/auth.store';

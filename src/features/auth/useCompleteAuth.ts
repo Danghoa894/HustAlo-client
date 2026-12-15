@@ -1,6 +1,6 @@
-// client/src/features/auth/useCompleteAuth.ts — sau login/register thành công (ui_ux_spec.md §3.1):
+// client/src/features/auth/useCompleteAuth.ts — sau login/register thành công:
 // setSession (useSessionLifecycle tự socket.connect()) → nạp Q['me'] → navigate(next hợp lệ ?? /chats)
-import type { AuthResponse } from '@hustalo/shared';
+import type { AuthResponse } from '../../lib/api/contract';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';

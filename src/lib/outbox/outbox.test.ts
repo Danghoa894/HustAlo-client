@@ -1,4 +1,4 @@
-import { CLIENT_OUTBOX_MAX, OUTBOX_MAX_AGE_MS, type AckResponse, type ErrorCode } from '@hustalo/shared';
+import { CLIENT_OUTBOX_MAX, OUTBOX_MAX_AGE_MS, type AckResponse, type ErrorCode } from '../api/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AckTimeoutError } from '../socket/emit';
 import { memoryStorage, type OutboxItem } from './outbox.db';
@@ -110,8 +110,8 @@ describe('outbox (FR-CHAT-006)', () => {
   });
 
   it.each([
-    ['TC-AC-033 TC-MSG-011', 'USER_BLOCKED'],
-    ['TC-MSG-010', 'NOT_A_MEMBER'],
+    ['TC-MSG-011', 'INVALID_REPLY'],
+    ['TC-MSG-010', 'CONVERSATION_FORBIDDEN'],
     ['TC-MSG-006', 'VALIDATION_ERROR'],
   ] as const)(
     '%s lỗi vĩnh viễn %s → FAILED ngay, không tự retry; "Thử lại" gửi lại cùng clientMessageId',

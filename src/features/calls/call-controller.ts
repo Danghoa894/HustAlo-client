@@ -1,16 +1,29 @@
-// client/src/features/calls/call-controller.ts — lõi của useCallController: điều phối PeerSession ↔ socket ↔ call.store
-// (kiến trúc §7(e)–(g), §8.4–8.6; ui_ux_spec.md §3.5–3.7, §4.3–4.4). Không phụ thuộc React để test bằng socket giả.
-// - Gọi đi: PREPARING_MEDIA (3 s → "Đang chờ cấp quyền…") → call:invite → INITIATED → call:ringing → call:accepted →
-//   PeerSession caller tạo offer (D-04). Glare (ACK merged) → vai trò callee, chờ offer.
-// - Gọi đến: ACK call:incoming ngay; Trả lời → media trước rồi call:accept; lỗi media → call:end MEDIA_FAILURE.
-// - call:state version lớn nhất thắng; terminal → đóng pc, stop track, CallEndedNotice theo §8.6 rồi đóng overlay.
-// - Mất kết nối: ICE restart ≤ CALL_MAX_ICE_RESTARTS (credential mới trước mỗi lần), hết lượt → call:end NETWORK_FAILURE.
-import { CALL_MAX_ICE_RESTARTS, CALL_TERMINAL_STATUSES, EVENTS } from '@hustalo/shared';
-import type { CallEndReason, CallState, CallStatus, CallType, IceServersResponse, UserPublic } from '@hustalo/shared';
+// client/src/features/calls/call-controller.ts — lõi của useCallController: điều phối PeerSession ↔ socket ↔ call.store.
+// Không phụ thuộc React để test bằng socket giả. Giao thức của hustalo-server (sockets/index.ts):
+// - Gọi đi: xin media → `call:invite` { receiverId, type, conversationId? } (ACK = CallLog, callId = _id) → RINGING;
+//   bên kia `call:accept` → PeerSession caller tạo offer → `call:offer` { targetUserId, callId, sdp }.
+//   `call:reject` → REJECTED; `call:busy` → BUSY; server hết 30 s không ai trả lời → `call:end` { status: 'MISSED' }.
+// - Gọi đến: `call:invite` { callId, callerId, type, conversationId } → đang bận (có cuộc gọi khác) → tự `call:busy`;
+//   ngược lại hiện màn hình gọi đến (tên người gọi lấy qua GET /users/:id). Trả lời → media trước rồi `call:accept`
+//   { callId, callerId }; từ chối → `call:reject`.
+// - SDP / ICE: server chuyển tiếp nguyên payload kèm fromUserId; `sdp.revision` / `candidate.revision` dùng cho guard
+//   của PeerSession (offer cũ, candidate của lượt cũ).
+// - Kết thúc: `call:end` { callId, targetUserId } (ACK); nhận `call:end` từ bên kia → đóng cuộc gọi.
+// - Mất kết nối ICE: caller (bên duy nhất tạo offer) ICE restart ≤ CALL_MAX_ICE_RESTARTS với credential mới;
+//   hết lượt → `call:end` và báo lỗi mạng.
 import { vi } from '../../i18n/vi';
-import type { IceCandidateInit } from '../../lib/webrtc/candidate-queue';
+import {
+  CALL_MAX_ICE_RESTARTS,
+  CALL_RING_TIMEOUT_MS,
+  CALL_TERMINAL_STATUSES,
+  EVENTS,
+  type CallSdpSignal,
+  type CallType,
+  type IceCandidateInit,
+  type IceServersResponse,
+} from '../../lib/api/contract';
 import { MediaError, isAudioDeviceGone, stopStream, type MediaRequest } from '../../lib/webrtc/media';
-import type { ConnectionReport, PeerSession, PeerSessionDeps } from '../../lib/webrtc/peer-session';
+import type { PeerSession, PeerSessionDeps } from '../../lib/webrtc/peer-session';
 import { useCallStore, type ActiveCall, type CallPeer, type EndedNotice } from '../../stores/call.store';
 import type { ToastTone } from '../../stores/ui.store';
 
@@ -35,82 +48,75 @@ type Listener = (...args: never[]) => void;
 
 export interface CallControllerDeps {
   socket: { on(event: string, fn: Listener): unknown; off(event: string, fn: Listener): unknown; connected: boolean };
+  /** Event có ACK (call:invite/accept/reject/busy/end). */
   emit: (event: string, payload: unknown) => Promise<Ack>;
+  /** Event không ACK (call:offer/answer/ice). */
+  send: (event: string, payload: unknown) => void;
   requestMedia: (callType: CallType, opts: { audioOnly?: boolean }) => MediaRequest;
   ice: { get: () => Promise<IceServersResponse>; forRestart: () => Promise<IceServersResponse> };
   createPeer: (deps: PeerSessionDeps) => PeerLike;
   getUserMedia: (c: MediaStreamConstraints) => Promise<MediaStream>;
+  /** Thông tin người gọi (call:invite chỉ có callerId). */
+  resolveUser: (userId: string) => Promise<CallPeer>;
   devices?: { enumerate(): Promise<MediaDeviceInfo[]>; onChange(fn: () => void): () => void };
   navigate: (to: string) => void;
   closeOverlay: () => void;
   toast: (tone: ToastTone, text: string) => void;
-  /** navigator.onLine + sự kiện 'online' (AC-081: ICE restart chờ có mạng lại). Không có → coi như luôn online. */
+  /** Cuộc gọi kết thúc (tải lại lịch sử cuộc gọi). */
+  onCallFinished?: () => void;
+  /** navigator.onLine + sự kiện 'online': ICE restart chờ có mạng lại. Không có → coi như luôn online. */
   network?: { isOnline(): boolean; onOnline(fn: () => void): () => void };
+  now?: () => number;
 }
 
 const PERMISSION_HINT_MS = 3000;
-const RATE_LIMIT_BLOCK_MS = 60_000; // ui_ux_spec.md §4.3 "nút gọi disabled 60 s"
-const TERMINAL: readonly CallStatus[] = CALL_TERMINAL_STATUSES;
+const RATE_LIMIT_BLOCK_MS = 60_000;
 
-/** CallEndedNotice theo kiến trúc §8.6 + ui_ux_spec.md §4.3; null = đóng ngay không thông báo. */
-export function endedNotice(
-  status: CallStatus,
-  reason: CallEndReason | null,
-  role: 'caller' | 'callee',
-): EndedNotice | null {
+type EndKind = 'HANGUP' | 'REJECTED' | 'MISSED' | 'BUSY' | 'NETWORK_FAILURE' | 'MEDIA_FAILURE' | 'CANCELLED';
+
+/** Thông báo kết thúc theo vai trò; null = đóng ngay không thông báo. */
+export function endedNotice(kind: EndKind, role: 'caller' | 'callee'): EndedNotice | null {
   const e = vi.calls.ended;
-  if (reason === 'LOGOUT') return { text: e.HANGUP, retry: false, closeAfterMs: 2000 };
-  if (status === 'REJECTED') return role === 'caller' ? { text: e.REJECTED, retry: false, closeAfterMs: 3000 } : null;
-  if (status === 'MISSED') return role === 'caller' ? { text: e.MISSED, retry: true, closeAfterMs: 4000 } : null;
-  if (status === 'BUSY') return { text: e.BUSY, retry: false, closeAfterMs: 3000 };
-  if (status === 'CANCELLED') {
-    // Caller tự hủy → đóng luôn; caller mất kết nối trước khi được trả lời → kết thúc ngắn.
-    return role === 'caller' && reason === 'PEER_DISCONNECTED'
-      ? { text: e.HANGUP, retry: false, closeAfterMs: 2000 }
-      : null;
-  }
-  switch (reason) {
+  switch (kind) {
+    case 'REJECTED':
+      return role === 'caller' ? { text: e.REJECTED, retry: false, closeAfterMs: 3000 } : null;
+    case 'MISSED':
+      return role === 'caller' ? { text: e.MISSED, retry: true, closeAfterMs: 4000 } : null;
+    case 'BUSY':
+      return { text: e.BUSY, retry: false, closeAfterMs: 3000 };
+    case 'CANCELLED':
+      return null;
     case 'NETWORK_FAILURE':
       return { text: e.NETWORK_FAILURE, retry: true, closeAfterMs: 4000 };
     case 'MEDIA_FAILURE':
       return { text: e.MEDIA_FAILURE, retry: false, closeAfterMs: 4000 };
-    case 'PEER_DISCONNECTED':
-      return { text: e.PEER_DISCONNECTED, retry: true, closeAfterMs: 4000 };
-    case 'SERVER_RESTART':
-      return { text: e.SERVER_RESTART, retry: true, closeAfterMs: 4000 };
     default:
       return { text: e.HANGUP, retry: false, closeAfterMs: 2000 };
   }
 }
 
-/** ui_ux_spec.md §3.6: ACK lỗi call:invite → chuỗi CallEndedNotice. */
+/** ACK lỗi call:invite → chuỗi thông báo. */
 function inviteErrorText(code: string): string {
-  if (code === 'CALL_BUSY') return vi.calls.ended.BUSY;
   const map = vi.calls.inviteError as Record<string, string>;
   return map[code] ?? vi.calls.inviteError.SERVICE_UNAVAILABLE;
 }
 
-const toPeer = (u: Pick<UserPublic, 'id' | 'displayName' | 'avatarUrl'>): CallPeer => ({
-  id: u.id,
-  displayName: u.displayName,
-  avatarUrl: u.avatarUrl,
-});
+const isTerminal = (s: ActiveCall['status']) => s !== null && CALL_TERMINAL_STATUSES.includes(s);
 
 export function createCallController(deps: CallControllerDeps) {
   const store = () => useCallStore.getState();
+  const now = deps.now ?? (() => Date.now());
   let media: MediaRequest | null = null;
   let stream: MediaStream | null = null;
   let audioTrack: MediaStreamTrack | null = null;
   let peer: PeerLike | null = null;
-  let lastReport: ConnectionReport | null = null;
+  let connected = false;
   let iceAttempts = 0;
-  /** Cần ICE restart nhưng đang offline / call:ice-restart không có ACK → chạy lại khi có mạng hoặc socket nối lại. */
   let restartPending = false;
-  /** Caller đã tạo offer ICE restart cho lượt này (relay tới muộn không tạo offer thứ hai). */
-  let offeredAttempt = 0;
   let stopNetwork: (() => void) | null = null;
   let permTimer: ReturnType<typeof setTimeout> | null = null;
   let endTimer: ReturnType<typeof setTimeout> | null = null;
+  let ringTimer: ReturnType<typeof setTimeout> | null = null;
   let stopDevices: (() => void) | null = null;
 
   const callId = () => store().call?.callId ?? null;
@@ -122,13 +128,14 @@ export function createCallController(deps: CallControllerDeps) {
   }
 
   function clearTimers() {
-    if (permTimer) clearTimeout(permTimer);
+    clearPermTimer();
     if (endTimer) clearTimeout(endTimer);
-    permTimer = null;
+    if (ringTimer) clearTimeout(ringTimer);
     endTimer = null;
+    ringTimer = null;
   }
 
-  /** Giải phóng media + pc của cuộc gọi hiện tại (EC-CALL-MEDIA-012: stream đến muộn bị hủy). */
+  /** Giải phóng media + pc của cuộc gọi hiện tại (stream đến muộn bị hủy). */
   function release() {
     media?.cancel();
     media = null;
@@ -139,10 +146,9 @@ export function createCallController(deps: CallControllerDeps) {
     audioTrack = null;
     stopDevices?.();
     stopDevices = null;
-    lastReport = null;
+    connected = false;
     iceAttempts = 0;
     restartPending = false;
-    offeredAttempt = 0;
     store().patch({ localIceLost: false, remoteVideoStalled: false });
   }
 
@@ -163,6 +169,17 @@ export function createCallController(deps: CallControllerDeps) {
     deps.closeOverlay();
   }
 
+  /** Kết thúc cuộc gọi đang diễn ra ở client: trạng thái terminal, giải phóng media, thông báo rồi đóng. */
+  function finish(kind: EndKind) {
+    const call = store().call;
+    if (!call) return;
+    const status =
+      kind === 'HANGUP' ? 'ENDED' : kind === 'NETWORK_FAILURE' || kind === 'MEDIA_FAILURE' ? 'FAILED' : kind;
+    if (call.callId) store().setStatus(call.callId, status);
+    deps.onCallFinished?.();
+    showEnded(endedNotice(kind, call.role));
+  }
+
   function showEnded(notice: EndedNotice | null) {
     clearTimers();
     release();
@@ -178,6 +195,16 @@ export function createCallController(deps: CallControllerDeps) {
       remoteStream: null,
     });
     endTimer = setTimeout(closeNow, notice.closeAfterMs);
+  }
+
+  /** Gửi call:end cho bên kia (server ghi COMPLETED/thời lượng) rồi kết thúc ở client. */
+  function endCall(kind: EndKind) {
+    const call = store().call;
+    if (!call) return;
+    if (call.callId && !isTerminal(call.status)) {
+      void deps.emit(EVENTS.CALL_END, { callId: call.callId, targetUserId: call.peer.id }).catch(() => undefined);
+    }
+    finish(kind);
   }
 
   function adoptStream(acquired: {
@@ -198,7 +225,7 @@ export function createCallController(deps: CallControllerDeps) {
     void readDevices();
   }
 
-  /** Sau khi có quyền media mới đọc được nhãn thiết bị: số camera và danh sách loa (§3.7). */
+  /** Sau khi có quyền media mới đọc được nhãn thiết bị: số camera và danh sách loa. */
   async function readDevices() {
     if (!deps.devices) return;
     const list = await deps.devices.enumerate().catch(() => []);
@@ -210,7 +237,7 @@ export function createCallController(deps: CallControllerDeps) {
     });
   }
 
-  /** EC-CALL-MEDIA-006: micro đang dùng biến mất → micro mặc định, replaceTrack, toast. */
+  /** Micro đang dùng biến mất → micro mặc định, replaceTrack, toast. */
   function watchDevices() {
     if (!deps.devices || stopDevices) return;
     const devices = deps.devices;
@@ -233,18 +260,27 @@ export function createCallController(deps: CallControllerDeps) {
     const call = store().call;
     if (!call?.callId || !stream) return null;
     const id = call.callId;
-    const ice = await deps.ice.get();
+    const target = call.peer.id;
+    const ice = await deps.ice.get().catch(
+      (): IceServersResponse => ({ iceServers: [], iceTransportPolicy: 'all', expiresAt: new Date(0).toISOString() }),
+    );
+    if (store().call?.callId !== id || !stream) return null;
     const session = deps.createPeer({
       role,
       config: { iceServers: ice.iceServers, iceTransportPolicy: ice.iceTransportPolicy },
       onLocalCandidate: (revision: number, candidate: IceCandidateInit) => {
-        void deps.emit(EVENTS.CALL_ICE_CANDIDATE, { callId: id, revision, candidate }).catch(() => undefined);
+        if (!candidate.candidate) return; // kết thúc gom candidate
+        deps.send(EVENTS.CALL_ICE, { targetUserId: target, callId: id, candidate: { ...candidate, revision } });
       },
-      onReport: (connectionState) => {
-        lastReport = connectionState;
-        store().patch({ localIceLost: connectionState !== 'connected' });
-        if (connectionState === 'connected') restartPending = false;
-        void deps.emit(EVENTS.CALL_STATE, { callId: id, connectionState }).catch(() => undefined);
+      onReport: (state) => {
+        store().patch({ localIceLost: state !== 'connected' });
+        if (state === 'connected') {
+          connected = true;
+          restartPending = false;
+          store().setStatus(id, 'CONNECTED');
+        } else if (connected) {
+          store().setStatus(id, 'RECONNECTING');
+        }
       },
       onNeedIceRestart: () => {
         void restartIce();
@@ -256,7 +292,7 @@ export function createCallController(deps: CallControllerDeps) {
         store().patch({ networkQuality: q });
       },
       onFatalMedia: () => {
-        void deps.emit(EVENTS.CALL_END, { callId: id, reason: 'MEDIA_FAILURE' }).catch(() => undefined);
+        endCall('MEDIA_FAILURE');
       },
       onRemoteVideoStalled: (stalled) => {
         store().patch({ remoteVideoStalled: stalled });
@@ -273,32 +309,30 @@ export function createCallController(deps: CallControllerDeps) {
     });
     session.addLocalStream(stream, { wantVideo: call.callType === 'VIDEO' });
     peer = session;
+    store().setStatus(id, 'CONNECTING');
     return session;
   }
 
   async function sendOffer(opts: { iceRestart?: boolean } = {}) {
-    const id = callId();
-    if (!peer || !id) return;
+    const call = store().call;
+    if (!peer || !call?.callId) return;
     const offer = await peer.createOffer(opts);
-    await deps.emit(EVENTS.CALL_OFFER, { callId: id, revision: offer.revision, sdp: offer.sdp });
-  }
-
-  /** Caller (offerer duy nhất, D-04) tạo offer ICE restart cho lượt `attempt` — tối đa một lần mỗi lượt. */
-  async function offerRestart(attempt: number) {
-    if (offeredAttempt >= attempt) return;
-    offeredAttempt = attempt;
-    await sendOffer({ iceRestart: true });
+    deps.send(EVENTS.CALL_OFFER, {
+      targetUserId: call.peer.id,
+      callId: call.callId,
+      sdp: { type: 'offer', sdp: offer.sdp, revision: offer.revision },
+    });
   }
 
   /**
-   * Bên mình phát hiện mất kết nối (PeerSession): ICE restart với credential mới; hết lượt → NETWORK_FAILURE.
-   * Đang offline hoặc không có ACK → hoãn (không tốn lượt) tới khi có mạng / socket nối lại (AC-081).
+   * Mất kết nối ICE: caller tạo offer ICE restart với credential mới; callee chờ offer mới của caller.
+   * Hết lượt → kết thúc NETWORK_FAILURE. Đang offline → hoãn (không tốn lượt) tới khi có mạng.
    */
   async function restartIce() {
     const call = store().call;
     if (!peer || !call?.callId) return;
     if (iceAttempts >= CALL_MAX_ICE_RESTARTS) {
-      await deps.emit(EVENTS.CALL_END, { callId: call.callId, reason: 'NETWORK_FAILURE' }).catch(() => undefined);
+      endCall('NETWORK_FAILURE');
       return;
     }
     if (deps.network && !deps.network.isOnline()) {
@@ -306,150 +340,117 @@ export function createCallController(deps: CallControllerDeps) {
       return;
     }
     restartPending = false;
-    const attempt = iceAttempts + 1;
-    const ice = await deps.ice.forRestart();
-    peer.updateIceServers({ iceServers: ice.iceServers, iceTransportPolicy: ice.iceTransportPolicy });
-    const res = await deps.emit(EVENTS.CALL_ICE_RESTART, { callId: call.callId, attempt }).catch(() => null);
-    if (!res) {
-      restartPending = true; // không có ACK (socket đứt): lượt chưa được server ghi nhận
-      return;
-    }
-    if (!res.ok) {
-      // Bên kia đã yêu cầu cùng lượt (7(f)). Relay của lượt đó có thể đã mất khi mình offline → caller vẫn tạo offer.
-      if (res.error?.code === 'CALL_INVALID_STATE' && call.role === 'caller') {
-        iceAttempts = Math.max(iceAttempts, attempt);
-        await offerRestart(attempt);
-      }
-      return;
-    }
-    iceAttempts = attempt;
-    if (call.role === 'caller') await offerRestart(attempt);
+    iceAttempts += 1;
+    const ice = await deps.ice.forRestart().catch(() => null);
+    if (ice) peer.updateIceServers({ iceServers: ice.iceServers, iceTransportPolicy: ice.iceTransportPolicy });
+    if (call.role === 'caller') await sendOffer({ iceRestart: true });
   }
 
-  /** Có mạng lại / socket nối lại: chạy ICE restart đã hoãn nếu ICE vẫn chưa hồi phục. */
   function resumeRestart() {
-    if (!restartPending || lastReport === 'connected') return;
+    if (!restartPending || connected) return;
     void restartIce().catch(() => undefined);
   }
 
   // ---- server → client ----
-  const onIncoming = (
-    p: { callId: string; conversationId: string; callType: CallType; caller: UserPublic; ringExpiresAt: string },
-    ack?: (r: { ok: true }) => void,
-  ) => {
-    ack?.({ ok: true });
-    store().patch({
-      incoming: {
-        callId: p.callId,
-        conversationId: p.conversationId,
-        callType: p.callType,
-        caller: toPeer(p.caller),
-        ringExpiresAt: p.ringExpiresAt,
-      },
-    });
+  const onInvite = (p: { callId: string; callerId: string; type: CallType; conversationId?: string | null }) => {
+    if (store().call || store().incoming) {
+      // Đang trong cuộc gọi khác → báo bận cho người gọi.
+      void deps.emit(EVENTS.CALL_BUSY, { callId: p.callId, callerId: p.callerId }).catch(() => undefined);
+      return;
+    }
+    const ringExpiresAt = new Date(now() + CALL_RING_TIMEOUT_MS).toISOString();
+    const base = {
+      callId: p.callId,
+      conversationId: p.conversationId ?? null,
+      callType: p.type === 'VIDEO' ? ('VIDEO' as const) : ('AUDIO' as const),
+      ringExpiresAt,
+    };
+    store().patch({ incoming: { ...base, caller: { id: p.callerId, displayName: vi.calls.unknownCaller, avatarUrl: null } } });
+    void deps
+      .resolveUser(p.callerId)
+      .then((caller) => {
+        if (store().incoming?.callId === p.callId) store().patch({ incoming: { ...base, caller } });
+      })
+      .catch(() => undefined);
   };
 
-  const onRinging = (p: { callId: string; ringExpiresAt: string }) => {
-    const call = store().call;
-    if (!call || call.callId !== p.callId) return;
-    store().patch({
-      call: { ...call, status: call.status === 'INITIATED' ? 'RINGING' : call.status, ringExpiresAt: p.ringExpiresAt },
-    });
-  };
-
-  const onAccepted = (p: { callId: string }) => {
+  const onAccept = (p: { callId: string }) => {
     const call = store().call;
     if (!call || call.callId !== p.callId || call.role !== 'caller' || peer) return;
-    store().patch({
-      call: { ...call, status: TERMINAL.includes(call.status ?? 'INITIATED') ? call.status : 'ACCEPTED' },
-    });
+    if (ringTimer) clearTimeout(ringTimer);
+    ringTimer = null;
+    store().setStatus(p.callId, 'ACCEPTED');
     void (async () => {
       await createSession('caller');
       await sendOffer();
-    })().catch(() => undefined);
+    })().catch(() => {
+      endCall('MEDIA_FAILURE');
+    });
   };
 
-  const onAnsweredElsewhere = (p: { callId: string }) => {
-    if (store().incoming?.callId !== p.callId) return;
-    media?.cancel();
-    store().patch({ incoming: null, localPhase: store().call ? store().localPhase : 'IDLE' });
-    deps.toast('call', vi.calls.answeredElsewhere);
+  const onReject = (p: { callId: string }) => {
+    if (isMine(p.callId)) finish('REJECTED');
   };
 
-  const onBusy = (p: { caller: UserPublic }) => {
-    deps.toast('call', vi.calls.busyPing(p.caller.displayName));
+  const onBusy = (p: { callId: string }) => {
+    if (isMine(p.callId)) finish('BUSY');
   };
 
-  const onState = (s: CallState) => {
+  const onEnd = (p: { callId: string; status?: string }) => {
     const inc = store().incoming;
-    if (inc && inc.callId === s.callId && TERMINAL.includes(s.status)) {
+    if (inc && inc.callId === p.callId) {
       media?.cancel();
-      store().patch({ incoming: null });
-      if (s.status === 'MISSED' || s.status === 'CANCELLED')
-        deps.toast('call', vi.calls.missedFrom(inc.caller.displayName));
+      media = null;
+      store().patch({ incoming: null, localPhase: store().call ? store().localPhase : 'IDLE' });
+      deps.toast('call', vi.calls.missedFrom(inc.caller.displayName));
+      deps.onCallFinished?.();
       return;
     }
     const call = store().call;
-    if (!call || call.callId !== s.callId) return;
-    if (!store().applyState(s)) return;
-    if (TERMINAL.includes(s.status)) showEnded(endedNotice(s.status, s.endReason, call.role));
+    if (!call || call.callId !== p.callId || isTerminal(call.status)) return;
+    if (p.status === 'MISSED') finish('MISSED');
+    else finish(call.status === 'CONNECTED' || call.status === 'RECONNECTING' || peer ? 'HANGUP' : 'CANCELLED');
   };
 
-  const onOffer = (p: { callId: string; revision: number; sdp: string }) => {
-    if (!isMine(p.callId) || !peer) return;
+  const onOffer = (p: CallSdpSignal) => {
+    const call = store().call;
+    if (!call || !isMine(p.callId) || !peer) return;
+    const target = call.peer.id;
     const id = p.callId;
     void peer
-      .handleOffer(p.revision, p.sdp)
-      .then((ans) => (ans ? deps.emit(EVENTS.CALL_ANSWER, { callId: id, revision: ans.revision, sdp: ans.sdp }) : null))
+      .handleOffer(p.sdp.revision, p.sdp.sdp)
+      .then((ans) => {
+        if (ans) {
+          deps.send(EVENTS.CALL_ANSWER, {
+            targetUserId: target,
+            callId: id,
+            sdp: { type: 'answer', sdp: ans.sdp, revision: ans.revision },
+          });
+        }
+      })
       .catch(() => undefined);
   };
 
-  const onAnswer = (p: { callId: string; revision: number; sdp: string }) => {
+  const onAnswer = (p: CallSdpSignal) => {
     if (!isMine(p.callId) || !peer) return;
-    void peer.handleAnswer(p.revision, p.sdp).catch(() => undefined);
+    void peer.handleAnswer(p.sdp.revision, p.sdp.sdp).catch(() => undefined);
   };
 
-  const onCandidate = (p: { callId: string; revision: number; candidate: IceCandidateInit }) => {
+  const onIce = (p: { callId: string; candidate: IceCandidateInit & { revision: number } }) => {
     if (!isMine(p.callId) || !peer) return;
-    void peer.addRemoteCandidate(p.revision, p.candidate).catch(() => undefined);
-  };
-
-  /** Bên kia yêu cầu ICE restart: caller (offerer duy nhất, D-04) tạo offer mới với credential còn hạn. */
-  const onRemoteRestart = (p: { callId: string; attempt: number }) => {
-    const call = store().call;
-    if (!call || call.callId !== p.callId || !peer) return;
-    iceAttempts = Math.max(iceAttempts, p.attempt);
-    if (call.role !== 'caller' || offeredAttempt >= p.attempt) return;
-    const session = peer;
-    void (async () => {
-      const ice = await deps.ice.forRestart();
-      session.updateIceServers({ iceServers: ice.iceServers, iceTransportPolicy: ice.iceTransportPolicy });
-      await offerRestart(p.attempt);
-    })().catch(() => undefined);
-  };
-
-  /** Socket reconnect: báo lại trạng thái để server hủy deadline PEER của tab (§7(f)). */
-  const onConnect = () => {
-    const call = store().call;
-    if (!call?.callId || (call.status && TERMINAL.includes(call.status))) return;
-    void deps
-      .emit(EVENTS.CALL_STATE, { callId: call.callId, connectionState: lastReport ?? 'disconnected' })
-      .catch(() => undefined);
-    resumeRestart();
+    const { revision, ...candidate } = p.candidate;
+    void peer.addRemoteCandidate(revision, candidate).catch(() => undefined);
   };
 
   const handlers: [string, Listener][] = [
-    [EVENTS.CALL_INCOMING, onIncoming],
-    [EVENTS.CALL_RINGING, onRinging],
-    [EVENTS.CALL_ACCEPTED, onAccepted],
-    [EVENTS.CALL_ANSWERED_ELSEWHERE, onAnsweredElsewhere],
+    [EVENTS.CALL_INVITE, onInvite],
+    [EVENTS.CALL_ACCEPT, onAccept],
+    [EVENTS.CALL_REJECT, onReject],
     [EVENTS.CALL_BUSY, onBusy],
-    [EVENTS.CALL_STATE, onState],
+    [EVENTS.CALL_END, onEnd],
     [EVENTS.CALL_OFFER, onOffer],
     [EVENTS.CALL_ANSWER, onAnswer],
-    [EVENTS.CALL_ICE_CANDIDATE, onCandidate],
-    [EVENTS.CALL_ICE_RESTART, onRemoteRestart],
-    ['connect', onConnect],
+    [EVENTS.CALL_ICE, onIce],
   ];
 
   return {
@@ -471,10 +472,10 @@ export function createCallController(deps: CallControllerDeps) {
       return peer ? peer.statsSnapshot() : Promise.resolve([]);
     },
 
-    /** Bấm gọi trong ChatHeader (ui_ux_spec.md §3.6). */
-    async startCall(input: { conversationId: string; callType: CallType; peer: CallPeer }): Promise<void> {
+    /** Bấm gọi (ChatHeader, lịch sử cuộc gọi). */
+    async startCall(input: { conversationId: string | null; callType: CallType; peer: CallPeer }): Promise<void> {
       const blocked = store().callBlockedUntil;
-      if (store().call || (blocked !== null && Date.now() < blocked)) return;
+      if (store().call || store().incoming || (blocked !== null && now() < blocked)) return;
       const call: ActiveCall = {
         callId: null,
         conversationId: input.conversationId,
@@ -482,10 +483,7 @@ export function createCallController(deps: CallControllerDeps) {
         role: 'caller',
         peer: input.peer,
         status: null,
-        version: 0,
-        endReason: null,
         connectedAt: null,
-        ringExpiresAt: null,
       };
       store().patch({ call, localPhase: 'PREPARING_MEDIA', waitingPermission: false, mediaError: null, ended: null });
       permTimer = setTimeout(() => {
@@ -514,32 +512,32 @@ export function createCallController(deps: CallControllerDeps) {
       adoptStream(acquired);
 
       const res = await deps
-        .emit(EVENTS.CALL_INVITE, { conversationId: input.conversationId, callType: input.callType })
+        .emit(EVENTS.CALL_INVITE, {
+          receiverId: input.peer.id,
+          type: input.callType,
+          ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+        })
         .catch((): Ack => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }));
+      if (!store().call) return; // đã hủy trong lúc chờ ACK
       if (!res.ok) {
         const code = res.error?.code ?? 'SERVICE_UNAVAILABLE';
-        if (code === 'RATE_LIMITED') store().patch({ callBlockedUntil: Date.now() + RATE_LIMIT_BLOCK_MS });
+        if (code === 'RATE_LIMITED') store().patch({ callBlockedUntil: now() + RATE_LIMIT_BLOCK_MS });
         showEnded({ text: inviteErrorText(code), retry: false, closeAfterMs: 3000 });
         return;
       }
-      const data = res.data as { callId: string; status: CallStatus; merged: boolean; callType: CallType };
-      const merged = data.merged;
-      store().patch({
-        call: {
-          ...call,
-          callId: data.callId,
-          status: data.status,
-          callType: data.callType,
-          role: merged ? 'callee' : 'caller',
-        },
-        localPhase: 'IN_CALL',
-      });
-      // Glare (7(g)): mình là tab đã "trả lời" — chờ offer của caller gốc.
-      if (merged) await createSession('callee');
-      deps.navigate(`/call/${data.callId}`);
+      const data = (res.data ?? {}) as { _id?: unknown; id?: unknown };
+      const id = String(data._id ?? data.id ?? '');
+      store().patch({ call: { ...call, callId: id, status: 'RINGING' }, localPhase: 'IN_CALL' });
+      // Dự phòng khi không nhận được call:end MISSED của server (mất kết nối): tự kết thúc sau thời gian đổ chuông.
+      ringTimer = setTimeout(() => {
+        ringTimer = null;
+        const c = store().call;
+        if (c?.callId === id && c.status === 'RINGING') endCall('MISSED');
+      }, CALL_RING_TIMEOUT_MS + 5000);
+      deps.navigate(`/call/${id}`);
     },
 
-    /** "Trả lời" / "Trả lời bằng âm thanh" (ui_ux_spec.md §3.5). */
+    /** "Trả lời" / "Trả lời bằng âm thanh". */
     async answer(opts: { audioOnly: boolean }): Promise<void> {
       const inc = store().incoming;
       if (!inc) return;
@@ -553,8 +551,8 @@ export function createCallController(deps: CallControllerDeps) {
         const kind = err instanceof MediaError ? err.kind : 'MIC_IN_USE';
         if (kind === 'ABORTED') return;
         media = null;
-        await deps.emit(EVENTS.CALL_END, { callId: inc.callId, reason: 'MEDIA_FAILURE' }).catch(() => undefined);
-        store().patch({ mediaError: kind, localPhase: 'IDLE' });
+        await deps.emit(EVENTS.CALL_REJECT, { callId: inc.callId, callerId: inc.caller.id }).catch(() => undefined);
+        store().patch({ incoming: null, mediaError: kind, localPhase: 'IDLE' });
         return;
       }
       if (media !== req || store().incoming?.callId !== inc.callId) {
@@ -562,16 +560,13 @@ export function createCallController(deps: CallControllerDeps) {
         return;
       }
       const res = await deps
-        .emit(EVENTS.CALL_ACCEPT, { callId: inc.callId })
+        .emit(EVENTS.CALL_ACCEPT, { callId: inc.callId, callerId: inc.caller.id })
         .catch((): Ack => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }));
       if (!res.ok) {
         stopStream(acquired.stream);
         media = null;
         store().patch({ incoming: null, localPhase: 'IDLE' });
-        deps.toast(
-          'call',
-          res.error?.code === 'CALL_ALREADY_ANSWERED' ? vi.calls.answeredElsewhere : vi.calls.ended.HANGUP,
-        );
+        deps.toast('call', vi.calls.ended.HANGUP);
         return;
       }
       store().patch({
@@ -584,10 +579,7 @@ export function createCallController(deps: CallControllerDeps) {
           role: 'callee',
           peer: inc.caller,
           status: 'ACCEPTED',
-          version: 0,
-          endReason: null,
           connectedAt: null,
-          ringExpiresAt: null,
         },
       });
       adoptStream(acquired);
@@ -595,17 +587,18 @@ export function createCallController(deps: CallControllerDeps) {
       deps.navigate(`/call/${inc.callId}`);
     },
 
-    /** "Từ chối": luôn đóng màn hình; CALL_INVALID_STATE (đã hủy/nhỡ trong lúc bấm) im lặng (spec 68ff6c4). */
+    /** "Từ chối": luôn đóng màn hình gọi đến. */
     async reject(): Promise<void> {
       const inc = store().incoming;
       if (!inc) return;
       media?.cancel();
       media = null;
       store().patch({ incoming: null, localPhase: store().call ? store().localPhase : 'IDLE', mediaError: null });
-      await deps.emit(EVENTS.CALL_REJECT, { callId: inc.callId }).catch(() => undefined);
+      await deps.emit(EVENTS.CALL_REJECT, { callId: inc.callId, callerId: inc.caller.id }).catch(() => undefined);
+      deps.onCallFinished?.();
     },
 
-    /** "Hủy" / "Kết thúc": PREPARING → hủy media + đóng; trước khi được trả lời → call:cancel; sau đó → call:end HANGUP. */
+    /** "Hủy" / "Kết thúc": chưa có callId (đang xin media) → đóng; còn lại → call:end. */
     hangup(): void {
       const call = store().call;
       if (!call) return;
@@ -613,10 +606,7 @@ export function createCallController(deps: CallControllerDeps) {
         closeNow();
         return;
       }
-      const ringing = call.status === null || call.status === 'INITIATED' || call.status === 'RINGING';
-      if (call.role === 'caller' && ringing)
-        void deps.emit(EVENTS.CALL_CANCEL, { callId: call.callId }).catch(() => undefined);
-      else void deps.emit(EVENTS.CALL_END, { callId: call.callId, reason: 'HANGUP' }).catch(() => undefined);
+      endCall(call.role === 'caller' && call.status === 'RINGING' ? 'CANCELLED' : 'HANGUP');
     },
 
     toggleMic(): void {
@@ -634,7 +624,7 @@ export function createCallController(deps: CallControllerDeps) {
       store().patch({ camEnabled: on });
     },
 
-    /** "Đổi camera": camera trước ↔ sau (facingMode, FR-CALL-002); mirror chỉ với camera trước. */
+    /** "Đổi camera": camera trước ↔ sau (facingMode); mirror chỉ với camera trước. */
     async switchCamera(): Promise<void> {
       if (!store().hasLocalVideo) return;
       const next = store().facingMode === 'user' ? 'environment' : 'user';

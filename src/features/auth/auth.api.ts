@@ -1,21 +1,40 @@
-// client/src/features/auth/auth.api.ts — REST /auth/* và hồ sơ /users/me (api_spec.yaml; query key ['me'] ui_ux_spec.md §3)
-import type {
-  AuthResponse,
-  ChangePasswordRequest,
-  LoginRequest,
-  RegisterRequest,
-  UpdateMeRequest,
-  UserMe,
-} from '@hustalo/shared';
+// client/src/features/auth/auth.api.ts — REST /auth/* và hồ sơ /users/me của hustalo-server (query key ['me']).
+import type { AuthResponse, LoginRequest, RegisterRequest, UpdateMeRequest, UserMe } from '../../lib/api/contract';
 import { http } from '../../lib/api/http';
+import { toUserMe } from '../../lib/api/mappers';
+import { readRefreshToken } from '../../lib/api/token-storage';
 
 export const ME_QUERY_KEY = ['me'] as const;
 
+interface RawAuth {
+  user: unknown;
+  accessToken: string;
+  refreshToken: string;
+}
+
+const toAuth = (r: RawAuth): AuthResponse => ({
+  user: toUserMe(r.user),
+  accessToken: r.accessToken,
+  refreshToken: r.refreshToken,
+});
+
 export const authApi = {
-  login: (body: LoginRequest) => http<AuthResponse>('/auth/login', { method: 'POST', body, auth: false }),
-  register: (body: RegisterRequest) => http<AuthResponse>('/auth/register', { method: 'POST', body, auth: false }),
-  logout: () => http<undefined>('/auth/logout', { method: 'POST', auth: false, csrf: true }),
-  me: () => http<UserMe>('/auth/me'),
-  changePassword: (body: ChangePasswordRequest) => http<undefined>('/auth/change-password', { method: 'POST', body }),
-  updateMe: (body: UpdateMeRequest) => http<UserMe>('/users/me', { method: 'PATCH', body }),
+  login: async (body: LoginRequest) =>
+    toAuth(await http<RawAuth>('/auth/login', { method: 'POST', body, auth: false })),
+  register: async (body: RegisterRequest) =>
+    toAuth(await http<RawAuth>('/auth/register', { method: 'POST', body, auth: false })),
+  /** Xóa session của refresh token hiện tại ở server (auth.service.ts logout). */
+  logout: async () => {
+    const refreshToken = readRefreshToken();
+    if (refreshToken) await http<undefined>('/auth/logout', { method: 'POST', auth: false, body: { refreshToken } });
+  },
+  me: async (): Promise<UserMe> => toUserMe(await http<unknown>('/users/me')),
+  updateMe: async (body: UpdateMeRequest): Promise<UserMe> =>
+    toUserMe(await http<unknown>('/users/me', { method: 'PATCH', body })),
+  /** multipart field `avatar`, chỉ ảnh (config/upload.ts uploadImage). */
+  uploadAvatar: async (file: File): Promise<UserMe> => {
+    const form = new FormData();
+    form.append('avatar', file);
+    return toUserMe(await http<unknown>('/users/me/avatar', { method: 'POST', body: form }));
+  },
 };
