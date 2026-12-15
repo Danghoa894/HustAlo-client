@@ -7,7 +7,7 @@ import { Spinner } from '../../components/ui/Spinner';
 import { vi } from '../../i18n/vi';
 import { useCallStore, type ActiveCall, type CallPeer } from '../../stores/call.store';
 import { AutoplayUnlockButton } from './AutoplayUnlockButton';
-import { CallControls } from './CallControls';
+import { CallControls, supportsDisplayMedia } from './CallControls';
 import { CallStatusText } from './CallStatusText';
 import { CallTopBar } from './CallTopBar';
 import { LocalVideo } from './LocalVideo';
@@ -155,7 +155,9 @@ export function InCallScreen({ call }: { call: ActiveCall }) {
   const reconnecting = call.status === 'RECONNECTING' || (call.status === 'CONNECTED' && s.localIceLost);
   const clockFrom = call.status === 'CONNECTED' || reconnecting ? call.connectedAt : null;
   const showPip = video && s.hasLocalVideo;
-  const local = <LocalVideo stream={s.localStream} mirror={s.facingMode === 'user'} className="h-full w-full" />;
+  const local = (
+    <LocalVideo stream={s.localStream} mirror={s.facingMode === 'user' && !s.screenSharing} className="h-full w-full" />
+  );
   const remote = <Remote stream={s.remoteStream} peer={call.peer} />;
 
   return (
@@ -226,6 +228,14 @@ export function InCallScreen({ call }: { call: ActiveCall }) {
             ? {
                 onSwitchCamera: () => {
                   void actions.switchCamera();
+                },
+              }
+            : {})}
+          {...(video && call.status === 'CONNECTED' && supportsDisplayMedia()
+            ? {
+                screenSharing: s.screenSharing,
+                onToggleScreenShare: () => {
+                  void actions.toggleScreenShare();
                 },
               }
             : {})}

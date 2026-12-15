@@ -250,6 +250,8 @@ export const vi = {
     camOff: 'Tắt camera',
     camOn: 'Bật camera',
     switchCamera: 'Đổi camera',
+    shareScreen: 'Chia sẻ màn hình',
+    stopShareScreen: 'Dừng chia sẻ màn hình',
     chooseSpeaker: 'Chọn loa',
     cameraPaused: 'Camera đang tạm dừng',
     deviceSwitched: (device: string) => `Đã chuyển sang ${device}`,
