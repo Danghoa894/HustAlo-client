@@ -10,6 +10,7 @@ import { PrivacySection } from './PrivacySection';
 import { ProfileSection } from './ProfileSection';
 import { SecuritySection } from './SecuritySection';
 import { SETTINGS_SECTIONS, SettingsNav, type SettingsSection } from './SettingsNav';
+import { ThemeSection } from './ThemeSection';
 
 const isSection = (s: string): s is SettingsSection => (SETTINGS_SECTIONS as readonly string[]).includes(s);
 
@@ -39,6 +40,7 @@ export function SettingsPage() {
         {active === 'privacy' ? <PrivacySection /> : null}
         {active === 'devices' ? <DevicesSection /> : null}
         {active === 'blocked' ? <BlockedSection /> : null}
+        {active === 'theme' ? <ThemeSection /> : null}
         {active === 'security' ? <SecuritySection /> : null}
       </div>
     </div>

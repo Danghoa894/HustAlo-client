@@ -6,37 +6,27 @@ import { RouterProvider } from 'react-router-dom';
 import { ToastViewport } from './components/ui/Toast';
 import { queryClient } from './lib/api/queryClient';
 import { installTokenRefresher } from './lib/api/refresh';
+import { applyThemeDom, readThemePreference } from './lib/theme/theme';
 import { ROUTER_PROVIDER_FUTURE, createAppRouter } from './routes/router';
+
+export { THEME_STORAGE_KEY, type ThemePreference } from './lib/theme/theme';
 
 // REST trả TOKEN_EXPIRED → refresh một lần (http.ts); refresh lỗi → SessionModal (D-19, ui_ux_spec.md §3.9).
 installTokenRefresher();
-
-export type ThemePreference = 'system' | 'light' | 'dark';
-export const THEME_STORAGE_KEY = 'hustalo.theme';
-
-function readThemePreference(): ThemePreference {
-  try {
-    const v = localStorage.getItem(THEME_STORAGE_KEY);
-    return v === 'light' || v === 'dark' ? v : 'system';
-  } catch {
-    return 'system';
-  }
-}
 
 /** Đặt data-theme theo lựa chọn; 'system' theo dõi prefers-color-scheme (ui_ux_spec.md §1.5). */
 export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
-      const pref = readThemePreference();
-      const dark = pref === 'dark' || (pref === 'system' && media.matches);
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1E293B' : '#F7F8FA');
+      applyThemeDom(readThemePreference());
     };
     apply();
     media.addEventListener('change', apply);
+    window.addEventListener('storage', apply);
     return () => {
       media.removeEventListener('change', apply);
+      window.removeEventListener('storage', apply);
     };
   }, []);
   return <>{children}</>;
