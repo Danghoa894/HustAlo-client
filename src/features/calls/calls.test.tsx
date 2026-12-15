@@ -47,6 +47,7 @@ const actions = {
   retry: vi.fn(() => Promise.resolve()),
   callAgain: vi.fn(() => Promise.resolve()),
   switchCamera: vi.fn(() => Promise.resolve()),
+  toggleScreenShare: vi.fn(() => Promise.resolve()),
   setSpeaker: vi.fn(),
 };
 
