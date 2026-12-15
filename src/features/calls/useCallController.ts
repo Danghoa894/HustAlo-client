@@ -26,6 +26,7 @@ export type CallActions = Pick<
   | 'retry'
   | 'callAgain'
   | 'switchCamera'
+  | 'toggleScreenShare'
   | 'setSpeaker'
 >;
 
@@ -42,6 +43,7 @@ const noop: CallActions = {
   retry: () => Promise.resolve(),
   callAgain: () => Promise.resolve(),
   switchCamera: () => Promise.resolve(),
+  toggleScreenShare: () => Promise.resolve(),
   setSpeaker: () => undefined,
 };
 
@@ -70,6 +72,9 @@ export function useCallController(): void {
       ice: iceServers,
       createPeer: (d) => new PeerSession(d),
       getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
+      ...(typeof md?.getDisplayMedia === 'function'
+        ? { getDisplayMedia: () => md.getDisplayMedia({ video: true, audio: false }) }
+        : {}),
       ...(md?.addEventListener
         ? {
             devices: {

@@ -47,6 +47,7 @@ interface CallStoreState {
   micEnabled: boolean;
   camEnabled: boolean;
   hasLocalVideo: boolean;
+  screenSharing: boolean;
   networkQuality: NetworkQuality;
   /** PeerSession báo mất ICE (disconnected/failed) — hiện "Đang kết nối lại…" ngay cả khi socket đang đứt (AC-081). */
   localIceLost: boolean;
@@ -78,6 +79,7 @@ const initial = {
   micEnabled: true,
   camEnabled: true,
   hasLocalVideo: false,
+  screenSharing: false,
   networkQuality: 'good' as NetworkQuality,
   localIceLost: false,
   remoteVideoStalled: false,
