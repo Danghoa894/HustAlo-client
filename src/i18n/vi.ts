@@ -332,7 +332,17 @@ export const vi = {
       privacy: 'Quyền riêng tư',
       devices: 'Thiết bị',
       blocked: 'Người đã chặn',
+      theme: 'Giao diện',
       security: 'Bảo mật',
+    },
+    theme: {
+      title: 'Giao diện',
+      hint: 'Chọn chế độ hiển thị phù hợp với thiết bị của bạn.',
+      options: {
+        system: 'Theo hệ thống',
+        light: 'Sáng',
+        dark: 'Tối',
+      },
     },
     blockedEmpty: 'Bạn chưa chặn ai',
     privacy: {
