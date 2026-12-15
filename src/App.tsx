@@ -7,7 +7,7 @@ import { ToastViewport } from './components/ui/Toast';
 import { queryClient } from './lib/api/queryClient';
 import { installTokenRefresher } from './lib/api/refresh';
 import { applyThemeDom, readThemePreference } from './lib/theme/theme';
-import { ROUTER_PROVIDER_FUTURE, createAppRouter } from './routes/router';
+import { createAppRouter } from './routes/router';
 
 export { THEME_STORAGE_KEY, type ThemePreference } from './lib/theme/theme';
 
@@ -37,7 +37,7 @@ export function App() {
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} future={ROUTER_PROVIDER_FUTURE} />
+        <RouterProvider router={router} />
         <ToastViewport />
       </QueryClientProvider>
     </ThemeProvider>
