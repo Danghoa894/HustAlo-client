@@ -2,8 +2,8 @@
 // Hồ sơ, Giao diện (server không có API đổi mật khẩu / quyền riêng tư / thiết bị / danh sách người đã chặn).
 // Đăng xuất: POST /auth/logout { refreshToken } → xóa phiên → /login.
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, LogOut } from 'lucide-react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { ArrowLeft, ChevronRight, LogOut } from 'lucide-react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { vi } from '../../i18n/vi';
 import { ApiError } from '../../lib/api/http';
@@ -38,7 +38,17 @@ export function SettingsNav() {
 
   return (
     <nav aria-label={vi.settings.title} className="flex flex-col gap-1 p-4">
-      <h1 className="mb-3 text-2xl font-semibold">{vi.settings.title}</h1>
+      <div className="mb-3 flex items-center gap-2">
+        <Link
+          to="/chats"
+          aria-label={vi.common.back}
+          title={vi.common.back}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-pill text-text hover:bg-surface-3"
+        >
+          <ArrowLeft size={20} aria-hidden="true" />
+        </Link>
+        <h1 className="text-2xl font-semibold">{vi.settings.title}</h1>
+      </div>
       <ul className="flex flex-col gap-1">
         {SETTINGS_SECTIONS.map((section) => (
           <li key={section}>
