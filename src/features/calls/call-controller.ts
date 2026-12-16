@@ -41,7 +41,8 @@ export type PeerLike = Pick<
   | 'replaceVideoTrack'
   | 'statsSnapshot'
   | 'close'
->;
+> &
+  Partial<Pick<PeerSession, 'setScreenTrack'>>;
 
 type Ack = { ok: boolean; data?: unknown; error?: { code: string; message: string } };
 type Listener = (...args: never[]) => void;
@@ -56,6 +57,7 @@ export interface CallControllerDeps {
   ice: { get: () => Promise<IceServersResponse>; forRestart: () => Promise<IceServersResponse> };
   createPeer: (deps: PeerSessionDeps) => PeerLike;
   getUserMedia: (c: MediaStreamConstraints) => Promise<MediaStream>;
+  getDisplayMedia?: () => Promise<MediaStream>;
   /** Thông tin người gọi (call:invite chỉ có callerId). */
   resolveUser: (userId: string) => Promise<CallPeer>;
   devices?: { enumerate(): Promise<MediaDeviceInfo[]>; onChange(fn: () => void): () => void };
@@ -641,6 +643,38 @@ export function createCallController(deps: CallControllerDeps) {
         stream.addTrack(fresh);
       }
       store().patch({ facingMode: next, localStream: stream });
+    },
+
+    /** Chia sẻ màn hình (FR-24 / G7): thay track video bằng getDisplayMedia và tự khôi phục camera khi dừng. */
+    async toggleScreenShare(): Promise<void> {
+      const call = store().call;
+      if (!call || call.callType !== 'VIDEO' || !peer?.setScreenTrack) return;
+      const stopSharing = async () => {
+        if (!store().screenSharing) return;
+        await peer?.setScreenTrack?.(null);
+        store().patch({ screenSharing: false, localStream: stream });
+      };
+      if (store().screenSharing) {
+        await stopSharing();
+        return;
+      }
+      if (!deps.getDisplayMedia) return;
+      let display: MediaStream;
+      try {
+        display = await deps.getDisplayMedia();
+      } catch {
+        // Người dùng bấm Hủy hộp thoại chọn màn hình hoặc từ chối quyền → giữ nguyên cuộc gọi.
+        return;
+      }
+      const screenTrack = display.getVideoTracks()[0];
+      if (!screenTrack) {
+        for (const t of display.getTracks()) t.stop();
+        return;
+      }
+      await peer.setScreenTrack(screenTrack, () => {
+        void stopSharing();
+      });
+      store().patch({ screenSharing: true, localStream: stream });
     },
 
     /** "Chọn loa": RemoteAudio gọi setSinkId với thiết bị này. */
