@@ -69,6 +69,7 @@ export class PeerSession {
   /** Sender theo loại: camera tắt thì sender.track = null nên không tìm lại được qua getSenders(). */
   private readonly senders: Partial<Record<'audio' | 'video', RTCRtpSender>> = {};
   private videoTrack: MediaStreamTrack | null = null;
+  private screenTrack: MediaStreamTrack | null = null;
   private wantVideo = false;
   private videoTimer: ReturnType<typeof setInterval> | null = null;
   private lastFrames = -1;
@@ -172,7 +173,38 @@ export class PeerSession {
     const track = this.videoTrack;
     if (!track) return;
     track.enabled = on;
-    await this.senders.video?.replaceTrack(on ? track : null);
+    if (!this.screenTrack) await this.senders.video?.replaceTrack(on ? track : null);
+  }
+
+  /** Chia sẻ màn hình (FR-24 / G7): thay track video gửi đi bằng screen track; null để trả về camera. */
+  async setScreenTrack(track: MediaStreamTrack | null, onEnded?: () => void): Promise<void> {
+    if (this.closed) return;
+    const sender = this.senders.video ?? this.pc.getSenders().find((x) => x.track?.kind === 'video');
+    if (track) {
+      const prevScreen = this.screenTrack;
+      const prevPreview = prevScreen ?? this.videoTrack;
+      this.screenTrack = track;
+      if (sender) await sender.replaceTrack(track);
+      if (this.local) {
+        if (prevPreview) this.local.removeTrack(prevPreview);
+        this.local.addTrack(track);
+      }
+      prevScreen?.stop();
+      track.onended = () => {
+        if (this.screenTrack === track) onEnded?.();
+      };
+      return;
+    }
+    const prevScreen = this.screenTrack;
+    this.screenTrack = null;
+    if (prevScreen) {
+      prevScreen.onended = null;
+      if (this.local) this.local.removeTrack(prevScreen);
+      prevScreen.stop();
+    }
+    const cam = this.videoTrack;
+    if (this.local && cam) this.local.addTrack(cam);
+    if (sender) await sender.replaceTrack(cam && cam.enabled ? cam : null);
   }
 
   /** Đổi camera trước/sau (facingMode, FR-CALL-002). */
@@ -205,7 +237,14 @@ export class PeerSession {
     if (this.lostTimer) clearTimeout(this.lostTimer);
     if (this.statsTimer) clearInterval(this.statsTimer);
     if (this.videoTimer) clearInterval(this.videoTimer);
-    for (const t of this.local?.getTracks() ?? []) t.stop();
+    const localTracks = new Set(this.local?.getTracks() ?? []);
+    if (this.screenTrack) {
+      this.screenTrack.onended = null;
+      localTracks.add(this.screenTrack);
+      this.screenTrack = null;
+    }
+    if (this.videoTrack) localTracks.add(this.videoTrack);
+    for (const t of localTracks) t.stop();
     this.queue.clear();
     this.pc.close();
   }

@@ -1,6 +1,6 @@
 // client/src/features/calls/CallControls.tsx — Mic / Camera (VIDEO có camera) / Đổi camera (≥ 2 camera) / Chọn loa (hỗ trợ
 // setSinkId) / Kết thúc hoặc Hủy (ui_ux_spec.md §3.6, §3.7).
-import { Mic, MicOff, PhoneOff, SwitchCamera, Video, VideoOff, Volume2 } from 'lucide-react';
+import { Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, SwitchCamera, Video, VideoOff, Volume2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { vi } from '../../i18n/vi';
 
@@ -101,6 +101,12 @@ function SpeakerMenu(props: {
 export const supportsSinkId = () =>
   typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 
+/** Trình duyệt hỗ trợ chia sẻ màn hình qua getDisplayMedia (FR-24 / G7). */
+export const supportsDisplayMedia = () =>
+  typeof navigator !== 'undefined' &&
+  'mediaDevices' in navigator &&
+  typeof navigator.mediaDevices.getDisplayMedia === 'function';
+
 export function CallControls(props: {
   micEnabled: boolean;
   camEnabled: boolean;
@@ -111,6 +117,8 @@ export function CallControls(props: {
   endKind: 'cancel' | 'hangup';
   captions?: boolean;
   onSwitchCamera?: () => void;
+  screenSharing?: boolean;
+  onToggleScreenShare?: () => void;
   speakers?: { deviceId: string; label: string }[];
   sinkId?: string | null;
   onSpeaker?: (deviceId: string) => void;
@@ -141,6 +149,20 @@ export function CallControls(props: {
           label={vi.calls.switchCamera}
           icon={<SwitchCamera size={22} aria-hidden="true" />}
           onClick={props.onSwitchCamera}
+        />
+      ) : null}
+      {props.onToggleScreenShare ? (
+        <Round
+          label={props.screenSharing ? vi.calls.stopShareScreen : vi.calls.shareScreen}
+          pressed={Boolean(props.screenSharing)}
+          icon={
+            props.screenSharing ? (
+              <MonitorOff size={22} aria-hidden="true" />
+            ) : (
+              <MonitorUp size={22} aria-hidden="true" />
+            )
+          }
+          onClick={props.onToggleScreenShare}
         />
       ) : null}
       {props.onSpeaker && speakers.length > 0 && supportsSinkId() ? (
