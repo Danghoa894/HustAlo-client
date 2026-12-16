@@ -1,80 +1,79 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../stores/auth.store';
-import { authResponse, calledPath, errorResponse, jsonResponse } from '../../test/fixtures';
+import { calledPath, errorResponse, fakeJwt, okResponse, requestBody, userMe } from '../../test/fixtures';
 import { bootstrapSession, refreshAccessToken, resetRefreshStateForTest } from './refresh';
+import { readRefreshToken, writeRefreshToken } from './token-storage';
 
-describe('lib/api/refresh (D-19)', () => {
+describe('lib/api/refresh', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
+    localStorage.clear();
     useAuthStore.setState({ accessToken: null, expiresAt: null, user: null, bootstrapped: false, sessionEnded: null });
-    document.cookie = 'hustalo_csrf=csrf-1; path=/';
   });
 
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
     resetRefreshStateForTest();
-    document.cookie = 'hustalo_csrf=; Max-Age=0; path=/';
+    localStorage.clear();
   });
 
-  it('POST /auth/refresh kèm X-CSRF-Token, lưu phiên mới vào auth store (chỉ RAM)', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, authResponse('fresh')));
-    await expect(refreshAccessToken()).resolves.toBe('fresh');
+  it('POST /auth/refresh { refreshToken } → lưu access token mới, xoay refresh token, nạp /users/me', async () => {
+    writeRefreshToken('r-old');
+    const access = fakeJwt();
+    fetchMock
+      .mockResolvedValueOnce(okResponse({ accessToken: access, refreshToken: 'r-new' }))
+      .mockResolvedValueOnce(okResponse({ ...userMe(), _id: userMe().id }));
+    await expect(refreshAccessToken()).resolves.toBe(access);
     expect(calledPath(fetchMock, 0)).toBe('/auth/refresh');
-    const init = fetchMock.mock.calls[0]?.[1];
-    expect(init?.method).toBe('POST');
-    expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('csrf-1');
-    expect(new Headers(init?.headers).get('Authorization')).toBeNull();
-    expect(useAuthStore.getState().accessToken).toBe('fresh');
+    expect(requestBody(fetchMock, 0)).toEqual({ refreshToken: 'r-old' });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBeNull();
+    expect(calledPath(fetchMock, 1)).toBe('/users/me');
+    expect(useAuthStore.getState().accessToken).toBe(access);
     expect(useAuthStore.getState().user?.username).toBe('alice');
-    expect(localStorage.length).toBe(0);
+    expect(readRefreshToken()).toBe('r-new');
   });
 
-  it('TC-AUTH-003 nhiều lời gọi đồng thời trong một tab chỉ gửi một request', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, authResponse('once')));
-    const [a, b, c] = await Promise.all([refreshAccessToken(), refreshAccessToken(), refreshAccessToken()]);
-    expect([a, b, c]).toEqual(['once', 'once', 'once']);
+  it('không có refresh token → null, không gọi server', async () => {
+    await expect(refreshAccessToken()).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('nhiều lời gọi đồng thời trong một tab chỉ gửi một request', async () => {
+    writeRefreshToken('r');
+    useAuthStore.setState({ user: userMe() });
+    const access = fakeJwt();
+    fetchMock.mockResolvedValueOnce(okResponse({ accessToken: access, refreshToken: 'r2' }));
+    const all = await Promise.all([refreshAccessToken(), refreshAccessToken(), refreshAccessToken()]);
+    expect(all).toEqual([access, access, access]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('TC-AUTH-003 chạy trong Web Lock "hustalo-refresh" khi trình duyệt hỗ trợ', async () => {
+  it('chạy trong Web Lock "hustalo-refresh" khi trình duyệt hỗ trợ', async () => {
+    writeRefreshToken('r');
+    useAuthStore.setState({ user: userMe() });
     const request = vi.fn((_name: string, cb: () => Promise<unknown>) => cb());
     Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
     try {
-      fetchMock.mockResolvedValueOnce(jsonResponse(200, authResponse('locked')));
-      await expect(refreshAccessToken()).resolves.toBe('locked');
+      fetchMock.mockResolvedValueOnce(okResponse({ accessToken: fakeJwt(), refreshToken: 'r2' }));
+      await refreshAccessToken();
       expect(request).toHaveBeenCalledWith('hustalo-refresh', expect.any(Function));
     } finally {
       Reflect.deleteProperty(navigator, 'locks');
     }
   });
 
-  it('TC-AC-007 409 CONFLICT (tab khác vừa xoay) → thử lại đúng 1 lần và thành công', async () => {
-    fetchMock
-      .mockResolvedValueOnce(errorResponse(409, 'CONFLICT'))
-      .mockResolvedValueOnce(jsonResponse(200, authResponse('after-retry')));
-    await expect(refreshAccessToken()).resolves.toBe('after-retry');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(useAuthStore.getState().accessToken).toBe('after-retry');
-  });
-
-  it('TC-AC-007 409 hai lần liên tiếp → null, không thử thêm, không xóa phiên đang có', async () => {
-    useAuthStore.setState({ accessToken: 'current' });
-    fetchMock.mockResolvedValue(errorResponse(409, 'CONFLICT'));
-    await expect(refreshAccessToken()).resolves.toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(useAuthStore.getState().accessToken).toBe('current');
-  });
-
-  it('401 UNAUTHENTICATED → null (phiên không còn hợp lệ)', async () => {
-    fetchMock.mockResolvedValueOnce(errorResponse(401, 'UNAUTHENTICATED'));
+  it('401 INVALID_REFRESH_TOKEN → null (phiên không còn hợp lệ)', async () => {
+    writeRefreshToken('r');
+    fetchMock.mockResolvedValueOnce(errorResponse(401, 'INVALID_REFRESH_TOKEN'));
     await expect(refreshAccessToken()).resolves.toBeNull();
   });
 
   it('bootstrapSession: refresh một lần lúc khởi động rồi đánh dấu bootstrapped, kể cả khi 401', async () => {
-    fetchMock.mockResolvedValueOnce(errorResponse(401, 'UNAUTHENTICATED'));
+    writeRefreshToken('r');
+    fetchMock.mockResolvedValueOnce(errorResponse(401, 'INVALID_REFRESH_TOKEN'));
     await Promise.all([bootstrapSession(), bootstrapSession()]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().bootstrapped).toBe(true);
@@ -82,6 +81,7 @@ describe('lib/api/refresh (D-19)', () => {
   });
 
   it('bootstrapSession: lỗi mạng vẫn kết thúc bootstrap (về /login thay vì treo Spinner)', async () => {
+    writeRefreshToken('r');
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await bootstrapSession();
     expect(useAuthStore.getState().bootstrapped).toBe(true);

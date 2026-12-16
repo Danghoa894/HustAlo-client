@@ -1,83 +1,50 @@
-import type { ConversationSummary } from '@hustalo/shared';
 import { describe, expect, it } from 'vitest';
 import { vi as t } from '../../i18n/vi';
+import type { LastMessagePreview } from '../../lib/api/contract';
+import { BOB, BOB_ID, ME_ID, directConversation, groupConversation, summaryOf } from '../../test/fixtures';
 import { conversationName, previewOf, rowLabel } from './summary';
 
-const ME = '6720a1b2c3d4e5f601234561';
-const BOB = '6720a1b2c3d4e5f601234562';
-const summary = (over: Partial<ConversationSummary> = {}): ConversationSummary => ({
-  id: '6720a1b2c3d4e5f6012345aa',
-  type: 'GROUP',
-  title: 'Nhóm HUSTALO',
-  avatarUrl: null,
-  memberCount: 3,
-  lastMessage: null,
-  lastMessageAt: '2026-10-28T08:00:00.000Z',
-  unreadCount: 0,
-  myLastDeliveredMessageId: null,
-  myLastReadMessageId: null,
-  blockedByMe: false,
-  canMessage: true,
+const group = (over = {}) => summaryOf(groupConversation({ title: 'Nhóm HUSTALO' }), over);
+const direct = (over = {}) => summaryOf(directConversation(), over);
+const last = (over: Partial<LastMessagePreview> = {}): LastMessagePreview => ({
+  id: '6720a1b2c3d4e5f6012345bb',
+  senderId: ME_ID,
+  type: 'TEXT',
+  preview: 'Hẹn mai nhé',
+  createdAt: '2026-10-28T08:00:00.000Z',
+  recalledAt: null,
   ...over,
 });
-const peer = { id: BOB, username: 'bob', displayName: 'Bob Trần', avatarUrl: null };
-const systemLast = {
-  id: '6720a1b2c3d4e5f6012345bb',
-  senderId: ME,
-  sender: { id: ME, displayName: 'Alice' },
-  type: 'SYSTEM' as const,
-  preview: null,
-  createdAt: '2026-10-28T08:00:00.000Z',
-  deletedAt: null,
-  system: {
-    kind: 'MEMBER_ADDED' as const,
-    actor: { id: ME, displayName: 'Alice' },
-    targets: [{ id: BOB, displayName: 'Bob Trần' }],
-    targetCount: 1,
-    title: null,
-    role: null,
-    callType: null,
-    durationSec: null,
-  },
-};
 
-describe('dòng danh sách chat (ui_ux_spec.md §3.2)', () => {
-  it('tên: GROUP → title; DIRECT → peer.displayName', () => {
-    expect(conversationName(summary())).toBe('Nhóm HUSTALO');
-    expect(conversationName(summary({ type: 'DIRECT', title: null, peer }))).toBe('Bob Trần');
+describe('dòng danh sách chat', () => {
+  it('tên: GROUP → name; DIRECT → displayName người còn lại', () => {
+    expect(conversationName(group())).toBe('Nhóm HUSTALO');
+    expect(conversationName(direct())).toBe(BOB.displayName);
   });
 
   it('chưa có tin → "Chưa có tin nhắn"', () => {
-    expect(previewOf(summary(), ME)).toBe(t.conversations.noMessages);
+    expect(previewOf(group(), ME_ID)).toBe(t.conversations.noMessages);
   });
 
-  it('SYSTEM → chuỗi FR-CHAT-011 từ lastMessage.system, không tiền tố "Bạn: "', () => {
-    expect(previewOf(summary({ lastMessage: systemLast }), ME)).toBe('Bạn đã thêm Bob Trần');
+  it('tin của mình "Bạn: "; DIRECT của người kia không tiền tố; GROUP của người khác "{tên}: "', () => {
+    expect(previewOf(direct({ lastMessage: last() }), ME_ID)).toBe('Bạn: Hẹn mai nhé');
+    expect(previewOf(direct({ lastMessage: last({ senderId: BOB_ID }) }), ME_ID)).toBe('Hẹn mai nhé');
+    expect(previewOf(group({ lastMessage: last({ senderId: BOB_ID }) }), ME_ID)).toBe(`${BOB.displayName}: Hẹn mai nhé`);
   });
 
-  it('thu hồi → "Tin nhắn đã bị thu hồi" (có "Bạn: " nếu của mình); TEXT của mình "Bạn: ", của người khác trong GROUP "{tên}: "', () => {
-    const text = { ...systemLast, type: 'TEXT' as const, system: null, preview: 'Hẹn mai nhé' };
-    expect(previewOf(summary({ type: 'DIRECT', peer, lastMessage: text }), ME)).toBe('Bạn: Hẹn mai nhé');
-    expect(previewOf(summary({ type: 'DIRECT', peer, lastMessage: { ...text, senderId: BOB } }), ME)).toBe(
-      'Hẹn mai nhé',
-    );
-    const fromBob = { ...text, senderId: BOB, sender: { id: BOB, displayName: 'Bob Trần' } };
-    expect(previewOf(summary({ lastMessage: fromBob }), ME)).toBe('Bob Trần: Hẹn mai nhé');
-    const revoked = { ...text, preview: null, deletedAt: '2026-10-28T08:01:00.000Z' };
-    expect(previewOf(summary({ type: 'DIRECT', peer, lastMessage: revoked }), ME)).toBe(
+  it('thu hồi → "Tin nhắn đã bị thu hồi"; ảnh → "[Hình ảnh]"', () => {
+    expect(previewOf(direct({ lastMessage: last({ recalledAt: '2026-10-28T08:01:00.000Z' }) }), ME_ID)).toBe(
       `Bạn: ${t.conversations.revoked}`,
     );
-  });
-
-  it('bị chặn: blockedByMe → "Bạn đã chặn người này"; bị người kia chặn → "Không thể gửi tin nhắn tới người này"', () => {
-    expect(previewOf(summary({ type: 'DIRECT', peer, canMessage: false, blockedByMe: true }), ME)).toBe(
-      t.conversations.youBlocked,
+    expect(previewOf(direct({ lastMessage: last({ type: 'IMAGE', preview: '[Hình ảnh]' }) }), ME_ID)).toBe(
+      'Bạn: [Hình ảnh]',
     );
-    expect(previewOf(summary({ type: 'DIRECT', peer, canMessage: false }), ME)).toBe(t.conversations.cannotMessage);
   });
 
-  it('aria-label "{tên}, {n} tin chưa đọc, {preview}"; không chưa đọc thì bỏ phần đếm', () => {
-    expect(rowLabel(summary({ unreadCount: 3 }), ME)).toBe('Nhóm HUSTALO, 3 tin chưa đọc, Chưa có tin nhắn');
-    expect(rowLabel(summary(), ME)).toBe('Nhóm HUSTALO, Chưa có tin nhắn');
+  it('aria-label "{tên}, có tin chưa đọc, {preview}"; không chưa đọc thì bỏ phần đó', () => {
+    expect(rowLabel(group({ hasUnread: true }), ME_ID)).toBe(
+      `Nhóm HUSTALO, ${t.conversations.unread}, ${t.conversations.noMessages}`,
+    );
+    expect(rowLabel(group(), ME_ID)).toBe(`Nhóm HUSTALO, ${t.conversations.noMessages}`);
   });
 });

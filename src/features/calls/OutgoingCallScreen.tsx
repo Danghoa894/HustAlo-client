@@ -32,7 +32,7 @@ export function OutgoingCallScreen({ call }: { call: ActiveCall }) {
         />
       ) : null}
       <div className="relative flex flex-1 flex-col items-center justify-center gap-3">
-        {showVideo ? null : <Avatar name={call.peer.displayName} size={120} />}
+        {showVideo ? null : <Avatar name={call.peer.displayName} src={call.peer.avatarUrl} size={120} />}
         <h2 className="text-2xl font-semibold text-white" dir="auto">
           {call.peer.displayName}
         </h2>

@@ -1,12 +1,12 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { errorMessage } from '../../i18n/errors';
 import { vi as t } from '../../i18n/vi';
 import { useAuthStore } from '../../stores/auth.store';
-import { authResponse, calledPath, errorResponse, jsonResponse, requestBody } from '../../test/fixtures';
+import { readRefreshToken } from '../../lib/api/token-storage';
+import { calledPath, errorResponse, fakeJwt, okResponse, rawAuth, requestBody } from '../../test/fixtures';
 import { currentPath, renderPage } from '../../test/render';
 import { LoginPage } from './LoginPage';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function fill(email: string, password: string) {
   fireEvent.change(screen.getByLabelText(t.auth.email), { target: { value: email } });
@@ -16,7 +16,7 @@ const submit = () => {
   fireEvent.click(screen.getByRole('button', { name: t.auth.submitLogin }));
 };
 
-describe('LoginPage (ui_ux_spec.md §3.1)', () => {
+describe('LoginPage', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
@@ -27,25 +27,27 @@ describe('LoginPage (ui_ux_spec.md §3.1)', () => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+    localStorage.clear();
   });
 
-  it('đăng nhập thành công → POST /auth/login {email, password, deviceId}, lưu phiên, tới next hợp lệ', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, authResponse('tok-login')));
+  it('đăng nhập thành công → POST /auth/login {email đã trim, password}, lưu phiên + refresh token, tới next hợp lệ', async () => {
+    const token = fakeJwt();
+    fetchMock.mockResolvedValueOnce(okResponse(rawAuth(token)));
     renderPage(<LoginPage />, { path: '/login', at: '/login?next=%2Fsettings%2Fprofile' });
-    fill('Alice@Hustalo.local', 'Secret123');
+    fill('  alice@hustalo.local ', 'Secret123');
     submit();
     await waitFor(() => {
       expect(currentPath()).toBe('/settings/profile');
     });
     expect(calledPath(fetchMock, 0)).toBe('/auth/login');
-    const body = requestBody(fetchMock, 0) as Record<string, string>;
-    expect(body).toMatchObject({ email: 'Alice@Hustalo.local', password: 'Secret123' });
-    expect(body.deviceId).toMatch(UUID);
-    expect(useAuthStore.getState().accessToken).toBe('tok-login');
+    expect(requestBody(fetchMock, 0)).toEqual({ email: 'alice@hustalo.local', password: 'Secret123' });
+    expect(useAuthStore.getState().accessToken).toBe(token);
+    expect(useAuthStore.getState().user?.id).toBe('6720a1b2c3d4e5f601234561');
+    expect(readRefreshToken()).toBe('refresh-1');
   });
 
   it('next độc hại bị bỏ qua → /chats', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, authResponse()));
+    fetchMock.mockResolvedValueOnce(okResponse(rawAuth()));
     renderPage(<LoginPage />, { path: '/login', at: '/login?next=%2F%2Fevil.example' });
     fill('alice@hustalo.local', 'Secret123');
     submit();
@@ -54,8 +56,8 @@ describe('LoginPage (ui_ux_spec.md §3.1)', () => {
     });
   });
 
-  it('TC-AC-003 401 → FormError "Email hoặc mật khẩu không đúng" (role=alert)', async () => {
-    fetchMock.mockResolvedValueOnce(errorResponse(401, 'UNAUTHENTICATED'));
+  it('TC-AC-003 401 INVALID_CREDENTIALS → FormError "Email hoặc mật khẩu không đúng" (role=alert)', async () => {
+    fetchMock.mockResolvedValueOnce(errorResponse(401, 'INVALID_CREDENTIALS'));
     renderPage(<LoginPage />, { path: '/login' });
     fill('alice@hustalo.local', 'wrong-pass1');
     submit();
@@ -85,12 +87,12 @@ describe('LoginPage (ui_ux_spec.md §3.1)', () => {
     expect(button).toBeEnabled();
   });
 
-  it('503 → "Máy chủ đang bận, vui lòng thử lại"; lỗi mạng → "Không có kết nối mạng"', async () => {
-    fetchMock.mockResolvedValueOnce(errorResponse(503, 'SERVICE_UNAVAILABLE'));
+  it('500 → thông báo lỗi chung; lỗi mạng → "Không có kết nối mạng"', async () => {
+    fetchMock.mockResolvedValueOnce(errorResponse(500, 'INTERNAL_SERVER_ERROR'));
     renderPage(<LoginPage />, { path: '/login' });
     fill('alice@hustalo.local', 'Secret123');
     submit();
-    expect(await screen.findByRole('alert')).toHaveTextContent(t.auth.serverBusy);
+    expect(await screen.findByRole('alert')).toHaveTextContent(errorMessage('INTERNAL_SERVER_ERROR'));
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     submit();
     await waitFor(() => {
@@ -98,7 +100,7 @@ describe('LoginPage (ui_ux_spec.md §3.1)', () => {
     });
   });
 
-  it('validate client bằng schema shared: submit trống → lỗi dưới trường, focus trường lỗi đầu, không gọi API', () => {
+  it('validate client theo luật Zod của server: submit trống → lỗi dưới trường, focus trường lỗi đầu, không gọi API', () => {
     renderPage(<LoginPage />, { path: '/login' });
     submit();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -125,7 +127,7 @@ describe('LoginPage (ui_ux_spec.md §3.1)', () => {
     submit();
     expect(await screen.findByRole('button', { name: t.auth.submittingLogin })).toBeDisabled();
     expect(screen.getByRole('form')).toHaveAttribute('aria-busy', 'true');
-    resolve(jsonResponse(200, authResponse()));
+    resolve(okResponse(rawAuth()));
     await waitFor(() => {
       expect(currentPath()).toBe('/chats');
     });

@@ -20,7 +20,7 @@ function mount() {
   );
 }
 
-describe('SessionModal (ui_ux_spec.md §3.9)', () => {
+describe('SessionModal', () => {
   beforeEach(() => {
     useAuthStore.setState({ accessToken: null, sessionEnded: null, bootstrapped: true });
   });
@@ -30,20 +30,17 @@ describe('SessionModal (ui_ux_spec.md §3.9)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it.each([
-    ['TC-AUTH-004', 'REFRESH_REUSE', 'Phiên đăng nhập đã bị thu hồi vì lý do bảo mật. Vui lòng đăng nhập lại.'],
-    ['TC-AUTH-005', 'ACCOUNT_LOCKED', 'Tài khoản của bạn đã bị khóa.'],
-    ['TC-AUTH-006', 'PASSWORD_CHANGED', 'Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại.'],
-    ['TC-AUTH-006', 'DEVICE_REVOKED', 'Thiết bị này đã bị thu hồi. Vui lòng đăng nhập lại.'],
-    ['TC-AUTH-002', 'EXPIRED', 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'],
-  ] as const)('%s %s → văn bản nguyên văn spec', (_id, reason: SessionEndReason, text) => {
-    useAuthStore.setState({ sessionEnded: reason });
-    mount();
-    expect(screen.getByRole('dialog')).toHaveTextContent(text);
-  });
+  it.each([['TC-AUTH-002', 'EXPIRED', 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.']] as const)(
+    '%s %s → thông báo hết phiên',
+    (_id, reason: SessionEndReason, text) => {
+      useAuthStore.setState({ sessionEnded: reason });
+      mount();
+      expect(screen.getByRole('dialog')).toHaveTextContent(text);
+    },
+  );
 
   it('không đóng bằng Esc; "Đăng nhập lại" → xóa lý do, về /login', () => {
-    useAuthStore.setState({ sessionEnded: 'ACCOUNT_LOCKED' });
+    useAuthStore.setState({ sessionEnded: 'EXPIRED' });
     mount();
     act(() => {
       fireEvent.keyDown(document, { key: 'Escape' });

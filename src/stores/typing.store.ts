@@ -1,6 +1,6 @@
 // client/src/stores/typing.store.ts — S.typing: ai đang gõ trong hội thoại nào (FR-CHAT-005, ui_ux_spec.md §4.2).
 // Tự ẩn sau TYPING_TTL_MS không có isTyping:true mới; ẩn ngay khi isTyping:false hoặc có tin mới từ người đó.
-import { TYPING_TTL_MS } from '@hustalo/shared';
+import { TYPING_TTL_MS } from '../lib/api/contract';
 import { create } from 'zustand';
 
 interface TypingState {

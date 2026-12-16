@@ -1,71 +1,53 @@
-// client/src/features/presence/presence-runtime.ts — presence + typing realtime suốt phiên (FR-PRES-001..003, FR-CHAT-005):
-// - presence:snapshot / presence:update → S.presence (bỏ event trùng theo eventId); typing:update → S.typing.
-// - Danh sách người cần theo dõi (peer trong danh sách chat, header phòng) gom ở `wanted`; chỉ gửi presence:subscribe
-//   cho id mới (rate limit presenceSubscribe 10/phút); connect/reconnect và đổi privacy → subscribe lại toàn bộ.
-import { EVENTS, PRESENCE_SUBSCRIBE_MAX, type PresenceEntry } from '@hustalo/shared';
-import { emitWithAck } from '../../lib/socket/emit';
-import { seenEvent } from '../../lib/socket/event-dedupe';
+// client/src/features/presence/presence-runtime.ts — presence + typing realtime suốt phiên:
+// - `presence:list` { onlineUserIds } (server gửi ngay khi kết nối) → danh sách online đầy đủ;
+//   `presence:online` { userId } / `presence:offline` { userId, lastSeenAt } → cập nhật từng người.
+// - `typing:start` / `typing:stop` { conversationId, userId } → S.typing.
+// - Mất kết nối → presence chưa biết tới khi nhận danh sách mới.
+import { EVENTS } from '../../lib/api/contract';
 import { socket } from '../../lib/socket/socket';
 import { usePresenceStore } from '../../stores/presence.store';
 import { useTypingStore } from '../../stores/typing.store';
 
-const wanted = new Set<string>();
-const sent = new Set<string>();
-
-function send(ids: string[]): void {
-  if (!socket.connected) return;
-  for (let i = 0; i < ids.length; i += PRESENCE_SUBSCRIBE_MAX) {
-    const chunk = ids.slice(i, i + PRESENCE_SUBSCRIBE_MAX);
-    for (const id of chunk) sent.add(id);
-    emitWithAck(EVENTS.PRESENCE_SUBSCRIBE, { userIds: chunk })
-      .then((res) => {
-        if (!res.ok) for (const id of chunk) sent.delete(id);
-      })
-      .catch(() => {
-        for (const id of chunk) sent.delete(id);
-      });
-  }
-}
-
-/** Thêm người cần theo dõi; chỉ id chưa subscribe mới được gửi. */
-export function watchPresence(ids: readonly string[]): void {
-  for (const id of ids) wanted.add(id);
-  send([...wanted].filter((id) => !sent.has(id)));
-}
-
-/** Subscribe lại toàn bộ (sau reconnect, sau khi đổi privacy.showLastSeen — kiến trúc §7(d)). */
-export function resubscribePresence(): void {
-  sent.clear();
-  send([...wanted]);
+interface TypingPayload {
+  conversationId: string;
+  userId: string;
 }
 
 export function startPresenceRuntime(): () => void {
-  const onSnapshot = (p: { eventId: string; users: PresenceEntry[]; degraded: boolean }) => {
-    if (seenEvent(p.eventId)) return;
-    usePresenceStore.getState().applySnapshot(p.users, p.degraded);
+  const presence = usePresenceStore.getState;
+  const onList = (p: { onlineUserIds?: string[] }) => {
+    presence().applyOnlineList(p.onlineUserIds ?? []);
   };
-  const onUpdate = (p: { eventId: string } & PresenceEntry) => {
-    if (seenEvent(p.eventId)) return;
-    usePresenceStore.getState().applyUpdate({ userId: p.userId, status: p.status, lastSeenAt: p.lastSeenAt });
+  const onOnline = (p: { userId: string }) => {
+    const prev = presence().users[p.userId];
+    presence().applyUpdate({ userId: p.userId, status: 'ONLINE', lastSeenAt: prev?.lastSeenAt ?? null });
   };
-  const onTyping = (p: { eventId: string; conversationId: string; userId: string; isTyping: boolean }) => {
-    if (seenEvent(p.eventId)) return;
-    useTypingStore.getState().setTyping(p.conversationId, p.userId, p.isTyping);
+  const onOffline = (p: { userId: string; lastSeenAt?: string }) => {
+    presence().applyUpdate({ userId: p.userId, status: 'OFFLINE', lastSeenAt: p.lastSeenAt ?? null });
   };
-  const onConnect = () => {
-    resubscribePresence();
+  const onTypingStart = (p: TypingPayload) => {
+    useTypingStore.getState().setTyping(p.conversationId, p.userId, true);
   };
-  socket.on(EVENTS.PRESENCE_SNAPSHOT, onSnapshot);
-  socket.on(EVENTS.PRESENCE_UPDATE, onUpdate);
-  socket.on(EVENTS.TYPING_UPDATE, onTyping);
-  socket.on('connect', onConnect);
+  const onTypingStop = (p: TypingPayload) => {
+    useTypingStore.getState().setTyping(p.conversationId, p.userId, false);
+  };
+  const onDisconnect = () => {
+    usePresenceStore.setState({ ready: false });
+    useTypingStore.getState().reset();
+  };
+  socket.on(EVENTS.PRESENCE_LIST, onList);
+  socket.on(EVENTS.PRESENCE_ONLINE, onOnline);
+  socket.on(EVENTS.PRESENCE_OFFLINE, onOffline);
+  socket.on(EVENTS.TYPING_START, onTypingStart);
+  socket.on(EVENTS.TYPING_STOP, onTypingStop);
+  socket.on('disconnect', onDisconnect);
   return () => {
-    socket.off(EVENTS.PRESENCE_SNAPSHOT, onSnapshot);
-    socket.off(EVENTS.PRESENCE_UPDATE, onUpdate);
-    socket.off(EVENTS.TYPING_UPDATE, onTyping);
-    socket.off('connect', onConnect);
-    wanted.clear();
-    sent.clear();
+    socket.off(EVENTS.PRESENCE_LIST, onList);
+    socket.off(EVENTS.PRESENCE_ONLINE, onOnline);
+    socket.off(EVENTS.PRESENCE_OFFLINE, onOffline);
+    socket.off(EVENTS.TYPING_START, onTypingStart);
+    socket.off(EVENTS.TYPING_STOP, onTypingStop);
+    socket.off('disconnect', onDisconnect);
     usePresenceStore.getState().reset();
     useTypingStore.getState().reset();
   };

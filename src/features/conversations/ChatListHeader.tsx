@@ -12,7 +12,7 @@ export function ChatListHeader({ onNewChat }: { onNewChat: () => void }) {
   return (
     <header className="flex items-center gap-2 px-4 pb-2 pt-[max(12px,var(--safe-top))]">
       <Link to="/settings/profile" className="hidden rounded-pill md:block">
-        <Avatar name={user?.displayName ?? ''} size={40} />
+        <Avatar name={user?.displayName ?? ''} src={user?.avatarUrl ?? null} size={40} />
         <span className="sr-only">{vi.settings.sections.profile}</span>
       </Link>
       <h1 className="flex-1 text-lg font-bold text-text">{vi.app.name}</h1>

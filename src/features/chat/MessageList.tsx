@@ -2,7 +2,7 @@
 // - Mở phòng: cuộn tới ngăn "Tin nhắn chưa đọc" nếu có, ngược lại cuộn cuối.
 // - "Ở cuối" = cách đáy ≤ 120 px. Tin mới khi ở cuối hoặc tin của mình → cuộn cuối; không → NewMessagesButton (EC-MSG-013).
 // - Gần đỉnh ≤ 200 px → tải trang `before`, giữ vị trí nhìn bằng bù chênh lệch scrollHeight.
-import type { Conversation, Message } from '@hustalo/shared';
+import type { Conversation, Message } from '../../lib/api/contract';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Spinner } from '../../components/ui/Spinner';
@@ -16,7 +16,6 @@ import { NewMessagesButton } from './NewMessagesButton';
 import { ReadByIndicator } from './ReadByIndicator';
 import { SystemMessage } from './SystemMessage';
 import { buildRows, readBy, statusOf } from './message-rows';
-import { systemViewOf } from './system-text';
 
 export const AT_BOTTOM_PX = 120;
 export const LOAD_OLDER_PX = 200;
@@ -33,6 +32,7 @@ export interface MessageListProps {
   onLoadOlder: () => Promise<void>;
   onEdit: (m: Message) => void;
   onRecall: (m: Message) => Promise<boolean>;
+  onReply: (m: Message) => void;
 }
 
 const reducedMotion = () =>
@@ -56,7 +56,8 @@ export function MessageList(props: MessageListProps) {
   const [newCount, setNewCount] = useState(0);
 
   const isGroup = conversation.type === 'GROUP';
-  const myLast = isGroup ? messages.filter((m) => m.senderId === meId && m.type === 'TEXT').at(-1) : undefined;
+  const myLast = isGroup ? messages.filter((m) => m.senderId === meId && m.type !== 'SYSTEM').at(-1) : undefined;
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
 
   const scrollToBottom = (smooth: boolean) => {
     const el = ref.current;
@@ -144,10 +145,8 @@ export function MessageList(props: MessageListProps) {
                   <DateDivider label={vi.chat.unreadDivider} />
                 </div>
               );
-            case 'system': {
-              const view = systemViewOf(r.message);
-              return view ? <SystemMessage key={r.key} system={view} /> : null;
-            }
+            case 'system':
+              return <SystemMessage key={r.key} message={r.message} />;
             case 'pending':
               return (
                 <PendingBubble
@@ -164,6 +163,7 @@ export function MessageList(props: MessageListProps) {
                 <MessageBubble
                   key={r.key}
                   message={m}
+                  replyTo={m.replyToMessageId ? (byId.get(m.replyToMessageId) ?? null) : null}
                   meId={meId}
                   mine={r.mine}
                   first={r.first}
@@ -174,6 +174,7 @@ export function MessageList(props: MessageListProps) {
                   footer={rb ? <ReadByIndicator read={rb.read} total={rb.total} /> : null}
                   onEdit={props.onEdit}
                   onRecall={props.onRecall}
+                  onReply={props.onReply}
                 />
               );
             }

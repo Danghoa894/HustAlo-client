@@ -1,6 +1,6 @@
 // client/src/features/presence/presence-text.ts — chuỗi lastSeen (FR-PRES-002, ui_ux_spec.md §5.3) và typing
 // (FR-CHAT-005: GROUP tối đa 2 tên, từ 3 người "Nhiều người đang soạn tin…").
-import type { ConversationType } from '@hustalo/shared';
+import type { ConversationType } from '../../lib/api/contract';
 import { vi } from '../../i18n/vi';
 
 const pad = (n: number) => String(n).padStart(2, '0');

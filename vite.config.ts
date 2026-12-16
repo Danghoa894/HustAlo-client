@@ -10,7 +10,9 @@ const serverDir = process.env.HUSTALO_SERVER_DIR ?? fileURLToPath(new URL('../Hu
 const certFile = join(serverDir, 'infra', 'certs', 'localhost+lan.pem');
 const keyFile = join(serverDir, 'infra', 'certs', 'localhost+lan-key.pem');
 
-const API_TARGET = 'http://localhost:4000';
+// hustalo-server (PORT mặc định 5000, src/config/env.ts). Đổi bằng biến môi trường HUSTALO_API_TARGET khi chạy server
+// ở cổng/máy khác.
+const API_TARGET = process.env.HUSTALO_API_TARGET ?? 'http://localhost:5000';
 
 export default defineConfig(({ command, mode }) => {
   // DG-01: HTTP mặc định; HTTPS chỉ khi VITE_HTTPS=1 (client/.env hoặc biến môi trường). `vite build` không cần chứng chỉ.
@@ -30,8 +32,11 @@ export default defineConfig(({ command, mode }) => {
       strictPort: true,
       ...(https ? { https: { cert: readFileSync(certFile), key: readFileSync(keyFile) } } : {}),
       proxy: {
-        '/api': { target: API_TARGET, changeOrigin: false, xfwd: true },
-        '/socket.io': { target: API_TARGET, ws: true, changeOrigin: false, xfwd: true },
+        // xfwd tắt: server không bật `trust proxy`, X-Forwarded-For làm express-rate-limit báo lỗi cấu hình.
+        '/api': { target: API_TARGET, changeOrigin: false },
+        // Ảnh đại diện / tệp đính kèm lưu cục bộ được server phục vụ tĩnh ở /uploads (app.ts).
+        '/uploads': { target: API_TARGET, changeOrigin: false },
+        '/socket.io': { target: API_TARGET, ws: true, changeOrigin: false },
       },
     },
     preview: { port: 4173, strictPort: true },

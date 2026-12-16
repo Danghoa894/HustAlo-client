@@ -40,7 +40,7 @@ export function RemoteVideo({ stream, peer }: { stream: MediaStream | null; peer
   if (!visible) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-white">
-        <Avatar name={peer.displayName} size={120} />
+        <Avatar name={peer.displayName} src={peer.avatarUrl} size={120} />
         <p className="text-sm text-white/80">{vi.calls.cameraPaused}</p>
       </div>
     );

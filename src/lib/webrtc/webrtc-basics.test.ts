@@ -1,5 +1,5 @@
 // Unit: support.ts (EC-CALL-MEDIA-008/009) và candidate-queue.ts (EC-CALL-SIG-008/009/010; kiến trúc §7(e), §7(f)).
-import { CALL_ICE_QUEUE_MAX } from '@hustalo/shared';
+import { CALL_ICE_QUEUE_MAX } from '../api/contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CandidateQueue, type IceCandidateInit } from './candidate-queue';
 import { callSupport } from './support';

@@ -1,12 +1,11 @@
-// client/src/features/chat/SystemMessage.tsx — dòng SYSTEM giữa danh sách tin (ui_ux_spec.md §3.3; dùng trong MessageList ở M3)
-import { useAuthStore } from '../../stores/auth.store';
-import { systemText, type SystemView } from './system-text';
+// client/src/features/chat/SystemMessage.tsx — dòng tin SYSTEM (server lưu nội dung dạng text) giữa danh sách tin.
+import type { Message } from '../../lib/api/contract';
 
-export function SystemMessage({ system }: { system: SystemView }) {
-  const meId = useAuthStore((s) => s.user?.id ?? '');
+export function SystemMessage({ message }: { message: Message }) {
+  if (!message.content) return null;
   return (
-    <p className="my-3 px-4 text-center text-xs text-text-secondary" role="note">
-      {systemText(system, meId)}
+    <p dir="auto" className="my-3 px-4 text-center text-xs text-text-secondary" role="note">
+      {message.content}
     </p>
   );
 }

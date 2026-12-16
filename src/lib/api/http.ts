@@ -1,10 +1,14 @@
-// client/src/lib/api/http.ts — fetch wrapper: Bearer, X-CSRF-Token, ErrorResponse → ApiError (kiến trúc §6.3).
-// Refresh một lần khi TOKEN_EXPIRED: M1 đăng ký hàm refresh qua setTokenRefresher (lib/api/refresh.ts, D-19).
-import type { ErrorCode, ErrorResponse } from '@hustalo/shared';
+// client/src/lib/api/http.ts — fetch wrapper cho hustalo-server:
+// - Thành công: body `{ success: true, data }` → trả `data` (204 / không có data → undefined).
+// - Lỗi: body `{ success: false, error: { code, message, details } }` → ApiError. 429 của express-rate-limit trả
+//   text thuần → ApiError('RATE_LIMITED').
+// - Bearer access token (chỉ trong RAM). 401 INVALID_ACCESS_TOKEN → refresh một lần (setTokenRefresher, refresh.ts)
+//   rồi gửi lại.
+// - Body FormData (upload) gửi nguyên văn để trình duyệt tự đặt boundary multipart.
+import type { ErrorCode } from './contract';
 import { useAuthStore } from '../../stores/auth.store';
 
 export const API_BASE: string = import.meta.env.VITE_API_URL ?? '/api/v1';
-const CSRF_COOKIE = 'hustalo_csrf';
 
 export class ApiError extends Error {
   override name = 'ApiError';
@@ -13,15 +17,14 @@ export class ApiError extends Error {
     readonly code: ErrorCode,
     message: string,
     readonly details?: unknown,
-    readonly requestId?: string,
-    /** Header Retry-After (giây) khi 429 RATE_LIMITED (EC-SEC-005). */
+    /** Header Retry-After / RateLimit-Reset (giây) khi 429. */
     readonly retryAfterSec?: number,
   ) {
     super(message);
   }
 }
 
-/** Không gửi được request (mất mạng, DNS…): không phải ErrorCode của server. */
+/** Không gửi được request (mất mạng, DNS…): không phải mã lỗi của server. */
 export class NetworkError extends Error {
   override name = 'NetworkError';
 }
@@ -30,9 +33,7 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
   headers?: Record<string, string>;
-  /** Gửi X-CSRF-Token (chỉ /auth/refresh và /auth/logout). */
-  csrf?: boolean;
-  /** false: không gắn Bearer (đăng nhập, đăng ký, refresh). */
+  /** false: không gắn Bearer (đăng nhập, đăng ký, refresh, logout). */
   auth?: boolean;
   signal?: AbortSignal;
 }
@@ -44,28 +45,20 @@ export function setTokenRefresher(fn: TokenRefresher | null): void {
   refresher = fn;
 }
 
-export function readCookie(name: string): string | null {
-  for (const part of document.cookie.split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
-  }
-  return null;
-}
+/** Mã lỗi 401 của auth.middleware.ts nghĩa là access token hết hạn/không hợp lệ → thử refresh. */
+const REFRESHABLE = new Set<ErrorCode>(['INVALID_ACCESS_TOKEN', 'AUTH_REQUIRED']);
 
 async function send(path: string, opts: RequestOptions, token: string | null): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
-  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData;
+  if (opts.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
   if (opts.auth !== false && token) headers.Authorization = `Bearer ${token}`;
-  if (opts.csrf) {
-    const csrf = readCookie(CSRF_COOKIE);
-    if (csrf) headers['X-CSRF-Token'] = csrf;
-  }
   try {
     return await fetch(`${API_BASE}${path}`, {
       method: opts.method ?? 'GET',
       headers,
       credentials: 'same-origin',
-      ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
+      ...(opts.body === undefined ? {} : { body: isForm ? (opts.body as FormData) : JSON.stringify(opts.body) }),
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
   } catch {
@@ -73,26 +66,43 @@ async function send(path: string, opts: RequestOptions, token: string | null): P
   }
 }
 
-async function toApiError(res: Response): Promise<ApiError> {
-  const retryHeader = Number(res.headers.get('Retry-After'));
-  const retryAfterSec = Number.isFinite(retryHeader) && retryHeader > 0 ? Math.ceil(retryHeader) : undefined;
+function retryAfter(res: Response): number | undefined {
+  for (const name of ['Retry-After', 'RateLimit-Reset']) {
+    const n = Number(res.headers.get(name));
+    if (Number.isFinite(n) && n > 0) return Math.ceil(n);
+  }
+  return undefined;
+}
+
+export async function toApiError(res: Response): Promise<ApiError> {
+  const wait = retryAfter(res);
+  let text = '';
   try {
-    const body = (await res.json()) as Partial<ErrorResponse>;
-    if (body.error) {
-      const e = body.error;
-      return new ApiError(res.status, e.code, e.message, e.details, e.requestId, retryAfterSec);
+    text = await res.text();
+    const body = JSON.parse(text) as { error?: { code?: string; message?: string; details?: unknown } };
+    if (body.error?.code) {
+      return new ApiError(res.status, body.error.code, body.error.message ?? '', body.error.details, wait);
     }
   } catch {
-    // body không phải JSON
+    // body không phải JSON (vd. 429 của express-rate-limit)
   }
-  return new ApiError(res.status, 'INTERNAL_ERROR', res.statusText);
+  if (res.status === 429) return new ApiError(429, 'RATE_LIMITED', text || res.statusText, undefined, wait);
+  return new ApiError(res.status, res.status >= 500 ? 'INTERNAL_SERVER_ERROR' : 'UNKNOWN_ERROR', res.statusText);
+}
+
+async function unwrap<T>(res: Response): Promise<T> {
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  if (!text) return undefined as T;
+  const body = JSON.parse(text) as { data?: T };
+  return body.data as T;
 }
 
 export async function http<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   let res = await send(path, opts, useAuthStore.getState().accessToken);
   if (!res.ok) {
     const err = await toApiError(res);
-    if (err.code === 'TOKEN_EXPIRED' && opts.auth !== false && refresher) {
+    if (res.status === 401 && REFRESHABLE.has(err.code) && opts.auth !== false && refresher) {
       const fresh = await refresher();
       if (!fresh) throw err;
       res = await send(path, opts, fresh);
@@ -101,6 +111,5 @@ export async function http<T>(path: string, opts: RequestOptions = {}): Promise<
       throw err;
     }
   }
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return unwrap<T>(res);
 }

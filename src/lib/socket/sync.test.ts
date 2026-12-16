@@ -1,4 +1,4 @@
-import { SOCKET_PING_INTERVAL_MS, SOCKET_PING_TIMEOUT_MS } from '@hustalo/shared';
+import { SOCKET_PING_INTERVAL_MS, SOCKET_PING_TIMEOUT_MS } from '../api/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SYNC_DEBOUNCE_MS, createSyncScheduler, watchResume } from './sync';
 

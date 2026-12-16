@@ -37,8 +37,8 @@ describe('lib/socket bindConnectionState (ui_ux_spec.md §4.1)', () => {
     expect(state()).toBe('offline');
   });
 
-  it('TC-AUTH-002 connect_error TOKEN_EXPIRED → expired', () => {
-    s.emit('connect_error', new Error('TOKEN_EXPIRED'));
+  it('TC-AUTH-002 connect_error INVALID_ACCESS_TOKEN → expired', () => {
+    s.emit('connect_error', new Error('INVALID_ACCESS_TOKEN'));
     expect(state()).toBe('expired');
   });
 

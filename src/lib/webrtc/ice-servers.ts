@@ -1,7 +1,7 @@
-// client/src/lib/webrtc/ice-servers.ts — GET /calls/ice-servers (kiến trúc §9.5): cache tới expiresAt -
-// TURN_REFRESH_BEFORE_S; trước mỗi ICE restart gọi forRestart() để có credential còn hạn rồi pc.setConfiguration
-// (EC-CALL-NET-005). Lỗi không cache; các lời gọi đồng thời dùng chung một request.
-import { TURN_REFRESH_BEFORE_S, type IceServersResponse } from '@hustalo/shared';
+// client/src/lib/webrtc/ice-servers.ts — GET /calls/turn-credentials { urls, username, credential, expiresAt } (TURN
+// REST credential HMAC của server) → cấu hình ICE; cache tới expiresAt - TURN_REFRESH_BEFORE_S; trước mỗi ICE restart
+// gọi forRestart() để có credential còn hạn. Lỗi không cache; các lời gọi đồng thời dùng chung một request.
+import { TURN_REFRESH_BEFORE_S, type IceServersResponse } from '../api/contract';
 import { http } from '../api/http';
 
 export interface IceServersCacheDeps {
@@ -41,6 +41,21 @@ export function createIceServersCache(deps: IceServersCacheDeps) {
   };
 }
 
+interface TurnCredentials {
+  urls: string[];
+  username: string;
+  credential: string;
+  expiresAt: string;
+}
+
+export function toIceServers(t: TurnCredentials): IceServersResponse {
+  return {
+    iceServers: [{ urls: t.urls, username: t.username, credential: t.credential }],
+    iceTransportPolicy: 'all',
+    expiresAt: t.expiresAt,
+  };
+}
+
 export const iceServers = createIceServersCache({
-  fetch: () => http<IceServersResponse>('/calls/ice-servers'),
+  fetch: async () => toIceServers(await http<TurnCredentials>('/calls/turn-credentials')),
 });

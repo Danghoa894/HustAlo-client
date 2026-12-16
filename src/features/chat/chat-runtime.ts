@@ -1,20 +1,18 @@
-// client/src/features/chat/chat-runtime.ts — phần realtime của chat chạy suốt phiên (kiến trúc §7(b), §7(c)):
-// - Outbox (IndexedDB) gửi message:send; ACK ok → hợp nhất tin vào Q['messages', id] (FR-CHAT-006).
-// - message:new/edit/delete → cache (bỏ event trùng theo eventId, EC-NET-006); tin của người khác → message:delivered.
-// - message:status MESSAGE → nâng receipt (không hạ cấp); id chưa có → giữ chờ (EC-MSG-008);
-//   GROUP_AGGREGATE → cursor thành viên trong Q['conversation', id].
-// - M7: tin SECRET đi qua resolveSecretMessages (bản rõ cục bộ / giải mã) trước khi vào cache; outbox gửi SECRET bằng
-//   sendSecret (mã hóa fan-out, tự mã hóa lại khi CONFLICT).
-// - connect/reconnect → xả outbox + sync debounce (tải `after` cho phòng đang mở, bỏ cache phòng khác, tải lại
-//   danh sách); máy thức dậy → sync; tab hiện lại / online → xả outbox (EC-NET-002/007/008/009).
-import { EVENTS } from '@hustalo/shared';
-import type { Conversation, Message, ServerToClientEvents } from '@hustalo/shared';
+// client/src/features/chat/chat-runtime.ts — phần realtime của chat chạy suốt phiên:
+// - Outbox (IndexedDB) gửi `message:send` (ACK { ok, data: tin đã lưu }) → hợp nhất vào Q['messages', id].
+// - `message:new` / `message:updated` / `message:recalled` (document tin của server) → cache + dòng danh sách;
+//   tin của người khác → `message:delivered`. Hội thoại chưa có trong danh sách → tải lại danh sách.
+// - `message:delivered` / `message:seen` { conversationId, messageId, userId } → cursor thành viên trong
+//   Q['conversation', id]; chính mình đọc ở tab khác → bỏ đánh dấu chưa đọc.
+// - connect/reconnect → xả outbox + sync debounce (tải trang mới nhất cho phòng đang mở, bỏ cache phòng khác, tải lại
+//   danh sách); máy thức dậy → sync; tab hiện lại / online → xả outbox.
 import type { QueryClient } from '@tanstack/react-query';
 import { vi } from '../../i18n/vi';
+import { EVENTS, type Message } from '../../lib/api/contract';
+import { previewText, toMessage } from '../../lib/api/mappers';
 import { Outbox } from '../../lib/outbox/outbox';
 import { idbStorage, memoryStorage, type OutboxStorage } from '../../lib/outbox/outbox.db';
-import { emitWithAck } from '../../lib/socket/emit';
-import { seenEvent } from '../../lib/socket/event-dedupe';
+import { emitFireAndForget, emitWithAck } from '../../lib/socket/emit';
 import { socket } from '../../lib/socket/socket';
 import { createSyncScheduler, watchResume } from '../../lib/socket/sync';
 import { recordServerTime } from '../../lib/time/server-clock';
@@ -22,15 +20,17 @@ import { useChatStore } from '../../stores/chat.store';
 import { useOutboxStore } from '../../stores/outbox.store';
 import { useTypingStore } from '../../stores/typing.store';
 import { useUiStore } from '../../stores/ui.store';
+import { findSummary, patchMemberCursor, patchSummary } from '../conversations/cache';
 import { conversationKeys } from '../conversations/conversations.api';
-import { resolveSecretMessages } from '../e2ee/secret-messages';
-import { sendSecret } from '../e2ee/secret-send';
-import { PendingReceipts, applyStatus, withReceipt } from './message-state';
-import { fetchMissed, mergeIntoCache, messagesKey, type MessagesState } from './messages.api';
+import { mergeIntoCache, syncLatest } from './messages.api';
 
 const LIVE_PREVIEW_CHARS = 100;
 
-type StatusPayload = Parameters<ServerToClientEvents[typeof EVENTS.MESSAGE_STATUS]>[0];
+interface CursorPayload {
+  conversationId: string;
+  messageId: string;
+  userId: string;
+}
 
 let current: Outbox | null = null;
 
@@ -52,49 +52,71 @@ export interface ChatRuntimeOptions {
 }
 
 export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOptions): () => void {
-  const pending = new PendingReceipts();
   const listChanged = () => {
-    void queryClient.invalidateQueries({ queryKey: conversationKeys.list });
+    void queryClient.invalidateQueries({ queryKey: conversationKeys.list, exact: true });
   };
 
-  const merge = (m: Message) => {
-    const held = pending.take(m.id);
-    mergeIntoCache(queryClient, m.conversationId, [held ? withReceipt(m, held.status, held.at) : m]);
-    listChanged();
+  /** Tin mới nhất của hội thoại → dòng danh sách (sắp lại); hội thoại lạ → tải lại danh sách. */
+  const touchList = (m: Message) => {
+    const isOpen = useChatStore.getState().openConversationId === m.conversationId;
+    const prev = findSummary(queryClient, m.conversationId);
+    if (prev?.lastMessage?.id === m.id) return;
+    const found = patchSummary(
+      queryClient,
+      m.conversationId,
+      {
+        lastMessage: {
+          id: m.id,
+          senderId: m.senderId,
+          type: m.type,
+          preview: previewText(m),
+          createdAt: m.createdAt,
+          recalledAt: m.recalledAt,
+        },
+        lastMessageAt: m.createdAt,
+        ...(m.senderId === meId ? { hasUnread: false } : isOpen ? {} : { hasUnread: true }),
+      },
+      true,
+    );
+    if (!found) listChanged();
   };
-  /** Tin vào cache theo đúng thứ tự đến (giải mã SECRET là bất đồng bộ). */
-  const accept = (m: Message): Promise<Message> =>
-    resolveSecretMessages([m]).then(([r = m]) => {
-      merge(r);
-      return r;
+
+  /** Sửa / thu hồi: dòng danh sách chỉ đổi khi đó là tin cuối. */
+  const touchChanged = (m: Message) => {
+    const prev = findSummary(queryClient, m.conversationId);
+    if (prev?.lastMessage?.id !== m.id) return;
+    patchSummary(queryClient, m.conversationId, {
+      lastMessage: { ...prev.lastMessage, preview: previewText(m), recalledAt: m.recalledAt },
     });
+  };
 
   const delivered = (m: Message) => {
     if (m.senderId === meId) return;
-    emitWithAck(EVENTS.MESSAGE_DELIVERED, { conversationId: m.conversationId, upToMessageId: m.id }).catch(
-      () => undefined,
-    );
+    emitFireAndForget(EVENTS.MESSAGE_DELIVERED, { conversationId: m.conversationId, messageId: m.id });
   };
 
   const outbox = new Outbox({
     userId: meId,
     storage: storage ?? (hasIndexedDb() ? idbStorage() : memoryStorage()),
-    send: (item) =>
-      item.peerId
-        ? sendSecret({ ...item, peerId: item.peerId })
-        : emitWithAck(EVENTS.MESSAGE_SEND, {
-            kind: 'PLAINTEXT',
-            conversationId: item.conversationId,
-            clientMessageId: item.clientMessageId,
-            content: item.content,
-          }),
+    send: async (item) => {
+      const res = await emitWithAck<unknown>(EVENTS.MESSAGE_SEND, {
+        clientMessageId: item.clientMessageId,
+        conversationId: item.conversationId,
+        type: item.type,
+        ...(item.content ? { content: item.content } : {}),
+        ...(item.file ? { file: item.file } : {}),
+        ...(item.replyToMessageId ? { replyToMessageId: item.replyToMessageId } : {}),
+      });
+      return res.ok ? { ok: true, data: toMessage(res.data) } : res;
+    },
     isOnline: () => socket.connected,
     onSent: (_item, message) => {
       recordServerTime(message.createdAt);
-      void accept(message);
+      mergeIntoCache(queryClient, message.conversationId, [message]);
+      touchList(message);
     },
     onFailed: (item, code) => {
-      if (code === 'USER_BLOCKED' || code === 'NOT_A_MEMBER') {
+      if (code === 'CONVERSATION_FORBIDDEN' || code === 'CONVERSATION_NOT_FOUND') {
         void queryClient.invalidateQueries({ queryKey: conversationKeys.one(item.conversationId) });
       }
     },
@@ -118,64 +140,48 @@ export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOpti
     });
     listChanged();
     if (!openId) return;
-    const state = queryClient.getQueryData<MessagesState>(messagesKey(openId));
-    if (!state) return;
-    const missed = await resolveSecretMessages(await fetchMissed(openId, state.items.at(-1)));
-    if (!isCurrent() || missed.length === 0) return;
-    mergeIntoCache(queryClient, openId, missed);
+    const missed = await syncLatest(queryClient, openId);
+    if (!isCurrent()) return;
     const lastFromOther = missed.filter((m) => m.senderId !== meId).at(-1);
     if (lastFromOther) delivered(lastFromOther);
   });
 
-  const onNew = async (p: { eventId: string; occurredAt: string; message: Message }) => {
-    if (seenEvent(p.eventId)) return;
-    recordServerTime(p.occurredAt);
-    delivered(p.message);
-    useTypingStore.getState().setTyping(p.message.conversationId, p.message.senderId, false); // tin mới từ người đang gõ → ẩn
-    const m = await accept(p.message);
-    if (m.senderId === meId || m.type !== 'TEXT') return;
+  const onNew = (raw: unknown) => {
+    const m = toMessage(raw);
+    if (!m.id || !m.conversationId) return;
+    recordServerTime(m.createdAt);
+    delivered(m);
+    useTypingStore.getState().setTyping(m.conversationId, m.senderId, false); // tin mới từ người đang gõ → ẩn
+    mergeIntoCache(queryClient, m.conversationId, [m]);
+    touchList(m);
+    if (m.senderId === meId) return;
     const ui = useUiStore.getState();
     if (useChatStore.getState().openConversationId === m.conversationId) {
-      ui.announce(vi.chat.liveNewHere(m.sender.displayName, (m.content ?? '').slice(0, LIVE_PREVIEW_CHARS)));
+      ui.announce(vi.chat.liveNewHere(m.sender.displayName, (previewText(m) ?? '').slice(0, LIVE_PREVIEW_CHARS)));
     } else {
       ui.announce(vi.chat.liveNewElsewhere(m.sender.displayName));
     }
   };
 
-  const onChanged = async (p: { eventId: string; occurredAt: string; message: Message }) => {
-    if (seenEvent(p.eventId)) return;
-    recordServerTime(p.occurredAt);
-    const [m = p.message] = await resolveSecretMessages([p.message]);
+  const onChanged = (raw: unknown) => {
+    const m = toMessage(raw);
+    if (!m.id || !m.conversationId) return;
     mergeIntoCache(queryClient, m.conversationId, [m]);
-    listChanged();
+    touchChanged(m);
   };
 
-  const onStatus = (p: StatusPayload) => {
-    if (seenEvent(p.eventId)) return;
-    if (p.scope === 'MESSAGE') {
-      queryClient.setQueryData<MessagesState>(messagesKey(p.conversationId), (prev) => {
-        if (!prev) {
-          pending.add(p.messageIds, p.status, p.at);
-          return prev;
-        }
-        const { messages, unmatched } = applyStatus(prev.items, p);
-        if (unmatched.length > 0) pending.add(unmatched, p.status, p.at);
-        return { ...prev, items: messages };
-      });
-      return;
+  const onDelivered = (p: CursorPayload) => {
+    patchMemberCursor(queryClient, p.conversationId, p.userId, { lastDeliveredMessageId: p.messageId });
+  };
+
+  const onSeen = (p: CursorPayload) => {
+    patchMemberCursor(queryClient, p.conversationId, p.userId, {
+      lastReadMessageId: p.messageId,
+      lastDeliveredMessageId: p.messageId,
+    });
+    if (p.userId === meId) {
+      patchSummary(queryClient, p.conversationId, { hasUnread: false, myLastReadMessageId: p.messageId });
     }
-    queryClient.setQueryData<Conversation>(conversationKeys.one(p.conversationId), (prev) =>
-      prev
-        ? {
-            ...prev,
-            members: prev.members.map((x) =>
-              x.userId === p.userId
-                ? { ...x, lastDeliveredMessageId: p.lastDeliveredMessageId, lastReadMessageId: p.lastReadMessageId }
-                : x,
-            ),
-          }
-        : prev,
-    );
   };
 
   const onConnect = () => {
@@ -184,9 +190,10 @@ export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOpti
   };
 
   socket.on(EVENTS.MESSAGE_NEW, onNew);
-  socket.on(EVENTS.MESSAGE_EDIT, onChanged);
-  socket.on(EVENTS.MESSAGE_DELETE, onChanged);
-  socket.on(EVENTS.MESSAGE_STATUS, onStatus);
+  socket.on(EVENTS.MESSAGE_UPDATED, onChanged);
+  socket.on(EVENTS.MESSAGE_RECALLED, onChanged);
+  socket.on(EVENTS.MESSAGE_DELIVERED, onDelivered);
+  socket.on(EVENTS.MESSAGE_SEEN, onSeen);
   socket.on('connect', onConnect);
   const stopResume = watchResume({
     onWake: () => {
@@ -199,9 +206,10 @@ export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOpti
 
   return () => {
     socket.off(EVENTS.MESSAGE_NEW, onNew);
-    socket.off(EVENTS.MESSAGE_EDIT, onChanged);
-    socket.off(EVENTS.MESSAGE_DELETE, onChanged);
-    socket.off(EVENTS.MESSAGE_STATUS, onStatus);
+    socket.off(EVENTS.MESSAGE_UPDATED, onChanged);
+    socket.off(EVENTS.MESSAGE_RECALLED, onChanged);
+    socket.off(EVENTS.MESSAGE_DELIVERED, onDelivered);
+    socket.off(EVENTS.MESSAGE_SEEN, onSeen);
     socket.off('connect', onConnect);
     stopResume();
     sync.dispose();

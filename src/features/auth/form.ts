@@ -1,42 +1,52 @@
-// client/src/features/auth/form.ts — form dùng chung cho auth và cài đặt (ui_ux_spec.md §3.1, §3.8):
-// validate bằng Zod schema của @hustalo/shared, lỗi hiện khi blur hoặc khi submit, lỗi server gắn vào trường,
+// client/src/features/auth/form.ts — form dùng chung cho auth và cài đặt: kiểm tra phía client theo đúng ràng buộc
+// Zod của server (auth.validator.ts, user.validator.ts), lỗi hiện khi blur hoặc khi submit, lỗi server gắn vào trường,
 // focus trường lỗi đầu tiên sau submit thất bại.
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { vi } from '../../i18n/vi';
 import { errorMessage } from '../../i18n/errors';
+import {
+  DISPLAY_NAME_MAX,
+  PASSWORD_MAX,
+  PASSWORD_MIN,
+  USERNAME_MAX,
+  USERNAME_MIN,
+  USERNAME_PATTERN,
+} from '../../lib/api/contract';
 import { ApiError, NetworkError } from '../../lib/api/http';
 
 export type FieldErrors<K extends string> = Partial<Record<K, string>>;
 
-/** Phần tối thiểu của Zod schema cần dùng (client không phụ thuộc trực tiếp gói zod). */
-export interface SafeParser {
-  safeParse(
-    input: unknown,
-  ):
-    { success: true } | { success: false; error: { issues: { path: PropertyKey[]; code: string; message: string }[] } };
+/** Gần với z.string().email() của server: một @, phần tên miền có dấu chấm, không khoảng trắng. */
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function emailError(v: string): string | undefined {
+  const t = v.trim();
+  if (t === '') return vi.common.required;
+  return EMAIL_PATTERN.test(t) ? undefined : vi.auth.invalidEmail;
 }
 
-/**
- * Lỗi theo trường từ Zod. Thông điệp: trường rỗng → "Vui lòng nhập thông tin này"; refine/superRefine của shared
- * (code 'custom', đã là tiếng Việt) → giữ nguyên; còn lại → `fallback[field]` (không lộ thông điệp mặc định tiếng Anh).
- */
-export function zodFieldErrors<K extends string>(
-  schema: SafeParser,
-  input: unknown,
-  values: Record<K, string>,
-  fallback: Record<K, string>,
-): FieldErrors<K> {
-  const result = schema.safeParse(input);
-  if (result.success) return {};
-  const errors: FieldErrors<K> = {};
-  for (const issue of result.error.issues) {
-    const key = issue.path[0];
-    const field = typeof key === 'string' ? (key as K) : undefined;
-    if (field === undefined || !(field in fallback) || errors[field] !== undefined) continue;
-    errors[field] =
-      values[field] === '' ? vi.common.required : issue.code === 'custom' ? issue.message : fallback[field];
-  }
-  return errors;
+export function usernameError(v: string): string | undefined {
+  if (v === '') return vi.common.required;
+  if (v.length < USERNAME_MIN || v.length > USERNAME_MAX || !USERNAME_PATTERN.test(v)) return vi.auth.invalidUsername;
+  return undefined;
+}
+
+export function passwordError(v: string): string | undefined {
+  if (v === '') return vi.common.required;
+  return v.length < PASSWORD_MIN || v.length > PASSWORD_MAX ? vi.auth.invalidPassword : undefined;
+}
+
+export function displayNameError(v: string): string | undefined {
+  const t = v.trim();
+  if (t === '') return vi.common.required;
+  return t.length > DISPLAY_NAME_MAX ? vi.auth.displayNameTooLong : undefined;
+}
+
+/** Gom các lỗi khác undefined. */
+export function collectErrors<K extends string>(entries: Record<K, string | undefined>): FieldErrors<K> {
+  const out: FieldErrors<K> = {};
+  for (const [k, v] of Object.entries(entries) as [K, string | undefined][]) if (v !== undefined) out[k] = v;
+  return out;
 }
 
 /** Lỗi chung của form (FormError) cho lỗi REST không gắn với trường nào (ui_ux_spec.md §3.1). */
@@ -49,19 +59,15 @@ export function formErrorMessage(err: unknown): string {
   return errorMessage(null);
 }
 
-type ErrorDetail = { field?: unknown; path?: unknown };
+type ErrorDetail = { path?: unknown };
 
-/**
- * Tên trường lỗi trong `details`: `details.field` của 409 CONFLICT (EC-AUTH-001), `details[].field` của 422
- * (EC-AUTH-008), `details[].path` của 400 VALIDATION_ERROR (lấy phần đầu của path lồng nhau).
- */
+/** Tên trường lỗi trong `details` của 400 VALIDATION_ERROR (issue Zod: `path` là mảng, lấy phần tử đầu). */
 export function errorFields(err: ApiError): string[] {
-  const d = err.details as ErrorDetail | ErrorDetail[] | undefined;
-  const list = Array.isArray(d) ? d : d ? [d] : [];
-  return list.flatMap((x) => {
-    if (typeof x.field === 'string') return [x.field];
-    if (typeof x.path === 'string' && x.path !== '') return [x.path.split('.')[0] ?? x.path];
-    return [];
+  const d = err.details as ErrorDetail[] | undefined;
+  if (!Array.isArray(d)) return [];
+  return d.flatMap((x) => {
+    const head: unknown = Array.isArray(x.path) ? x.path[0] : x.path;
+    return typeof head === 'string' && head !== '' ? [head] : [];
   });
 }
 

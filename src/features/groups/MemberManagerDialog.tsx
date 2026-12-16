@@ -1,13 +1,6 @@
-// client/src/features/groups/MemberManagerDialog.tsx — "Thành viên ({n}/100)" (ui_ux_spec.md §3.4): thêm (OWNER/ADMIN,
-// tối đa min(50, 100 - memberCount)), menu theo quyền, xác nhận xóa / chuyển quyền, "Rời nhóm".
-import {
-  GROUP_ADD_BATCH_MAX,
-  GROUP_MAX_MEMBERS,
-  type AddMembersResponse,
-  type Conversation,
-  type Member,
-  type UserPublic,
-} from '@hustalo/shared';
+// client/src/features/groups/MemberManagerDialog.tsx — "Thành viên ({n})": mọi thành viên xem danh sách; trưởng nhóm
+// thêm (POST /conversations/:id/members, tối đa 49 người mỗi lần) và xóa (DELETE …/members/:userId, có xác nhận).
+// Server phát conversation:member_added / member_removed → các máy khác tự tải lại.
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { UserPlus } from 'lucide-react';
 import { useState } from 'react';
@@ -15,61 +8,25 @@ import { Button } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Modal } from '../../components/ui/Modal';
 import { vi } from '../../i18n/vi';
-import { ApiError } from '../../lib/api/http';
+import { GROUP_ADD_BATCH_MAX, type Conversation, type Member, type UserPublic } from '../../lib/api/contract';
 import { useAuthStore } from '../../stores/auth.store';
 import { useUiStore } from '../../stores/ui.store';
 import { FormError } from '../auth/FormError';
 import { formErrorMessage } from '../auth/form';
 import { syncConversation } from '../conversations/cache';
 import { conversationKeys, conversationsApi } from '../conversations/conversations.api';
-import { MemberRow, type MemberAction } from './MemberRow';
+import { MemberRow } from './MemberRow';
 import { UserPicker } from './UserPicker';
 
-/** Toast kết quả thêm thành viên (EC-GROUP-002/003). */
-export function addResultToasts(res: AddMembersResponse, names: Map<string, string>): { text: string; ok: boolean }[] {
-  const out: { text: string; ok: boolean }[] = [];
-  const conflicts = res.skipped.filter((s) => s.code === 'CONFLICT').length;
-  if (res.added.length > 0) {
-    out.push({
-      text: vi.groups.added(res.added.length) + (conflicts > 0 ? vi.groups.alreadyIn(conflicts) : ''),
-      ok: true,
-    });
-  }
-  for (const s of res.skipped) {
-    if (s.code !== 'CONFLICT') out.push({ text: vi.groups.cannotAdd(names.get(s.userId) ?? ''), ok: false });
-  }
-  return out;
-}
-
-export function MemberManagerDialog({
-  conversation,
-  onClose,
-  onLeave,
-}: {
-  conversation: Conversation;
-  onClose: () => void;
-  onLeave: () => void;
-}) {
+export function MemberManagerDialog({ conversation, onClose }: { conversation: Conversation; onClose: () => void }) {
   const meId = useAuthStore((s) => s.user?.id ?? '');
-  const myRole = conversation.members.find((m) => m.userId === meId)?.role ?? 'MEMBER';
-  const canAdd = myRole !== 'MEMBER';
-  const room = Math.min(GROUP_ADD_BATCH_MAX, GROUP_MAX_MEMBERS - conversation.memberCount);
+  const isOwner = conversation.members.find((m) => m.userId === meId)?.role === 'OWNER';
   const [adding, setAdding] = useState(false);
   const [picked, setPicked] = useState<UserPublic[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ action: MemberAction; member: Member } | null>(null);
+  const [removing, setRemoving] = useState<Member | null>(null);
   const queryClient = useQueryClient();
   const pushToast = useUiStore((s) => s.pushToast);
-
-  const onFail = (err: unknown) => {
-    if (err instanceof ApiError && err.code === 'FORBIDDEN') pushToast('error', vi.groups.forbidden);
-    else if (err instanceof ApiError && err.code === 'CONVERSATION_FULL') setError(vi.groups.full);
-    else pushToast('error', formErrorMessage(err));
-  };
-  const refresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: conversationKeys.one(conversation.id) });
-    await queryClient.invalidateQueries({ queryKey: conversationKeys.list });
-  };
 
   const add = useMutation({
     mutationFn: () =>
@@ -77,51 +34,36 @@ export function MemberManagerDialog({
         conversation.id,
         picked.map((u) => u.id),
       ),
-    onSuccess: async (res) => {
-      for (const t of addResultToasts(res, new Map(picked.map((u) => [u.id, u.displayName])))) {
-        pushToast(t.ok ? 'success' : 'warning', t.text);
-      }
+    onSuccess: async (conv) => {
+      pushToast('success', vi.groups.added(picked.length));
       setPicked([]);
       setAdding(false);
-      await refresh();
-    },
-    onError: onFail,
-  });
-
-  const act = useMutation({
-    mutationFn: async ({ action, member }: { action: MemberAction; member: Member }) => {
-      if (action === 'REMOVE') {
-        await conversationsApi.removeMember(conversation.id, member.userId);
-        return null;
-      }
-      const role = action === 'MAKE_ADMIN' ? 'ADMIN' : action === 'REMOVE_ADMIN' ? 'MEMBER' : 'OWNER';
-      return conversationsApi.changeRole(conversation.id, member.userId, role);
-    },
-    onSuccess: async (conv) => {
-      setPending(null);
-      if (conv) await syncConversation(queryClient, conv);
-      else await refresh();
+      await syncConversation(queryClient, conv);
     },
     onError: (err) => {
-      setPending(null);
-      onFail(err);
+      setError(formErrorMessage(err));
     },
   });
-
-  const onAction = (action: MemberAction, member: Member) => {
-    if (action === 'REMOVE' || action === 'TRANSFER') setPending({ action, member });
-    else act.mutate({ action, member });
-  };
+  const remove = useMutation({
+    mutationFn: (member: Member) => conversationsApi.removeMember(conversation.id, member.userId),
+    onSettled: async () => {
+      setRemoving(null);
+      await queryClient.invalidateQueries({ queryKey: conversationKeys.one(conversation.id) });
+      await queryClient.invalidateQueries({ queryKey: conversationKeys.list, exact: true });
+    },
+    onError: (err) => {
+      pushToast('error', formErrorMessage(err));
+    },
+  });
 
   return (
     <>
       <Modal open title={vi.groups.members(conversation.memberCount)} onClose={onClose}>
         <div className="flex flex-col gap-3">
-          {canAdd && !adding ? (
+          {isOwner && !adding ? (
             <div>
               <Button
                 variant="secondary"
-                disabled={room <= 0}
                 onClick={() => {
                   setAdding(true);
                 }}
@@ -136,7 +78,7 @@ export function MemberManagerDialog({
               <UserPicker
                 selected={picked}
                 onChange={setPicked}
-                max={room}
+                max={GROUP_ADD_BATCH_MAX}
                 excludeIds={new Set(conversation.members.map((m) => m.userId))}
               />
               <FormError message={error} />
@@ -166,32 +108,21 @@ export function MemberManagerDialog({
           ) : null}
           <ul role="list" aria-label={vi.groups.members(conversation.memberCount)} className="max-h-96 overflow-y-auto">
             {conversation.members.map((m) => (
-              <MemberRow key={m.userId} member={m} meId={meId} myRole={myRole} onAction={onAction} />
+              <MemberRow key={m.userId} member={m} meId={meId} isOwner={isOwner} onRemove={setRemoving} />
             ))}
           </ul>
-          <div className="border-t border-border pt-3">
-            <Button variant="danger" onClick={onLeave}>
-              {vi.groups.leave}
-            </Button>
-          </div>
         </div>
       </Modal>
       <ConfirmDialog
-        open={pending !== null}
-        title={
-          pending
-            ? pending.action === 'REMOVE'
-              ? vi.groups.confirmRemove(pending.member.user.displayName)
-              : vi.groups.confirmTransfer(pending.member.user.displayName)
-            : ''
-        }
-        confirmLabel={pending?.action === 'REMOVE' ? vi.groups.remove : vi.groups.transfer}
-        loading={act.isPending}
+        open={removing !== null}
+        title={removing ? vi.groups.confirmRemove(removing.user.displayName) : ''}
+        confirmLabel={vi.groups.remove}
+        loading={remove.isPending}
         onConfirm={() => {
-          if (pending) act.mutate(pending);
+          if (removing) remove.mutate(removing);
         }}
         onCancel={() => {
-          setPending(null);
+          setRemoving(null);
         }}
       />
     </>

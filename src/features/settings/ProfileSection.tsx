@@ -1,52 +1,110 @@
-// client/src/features/settings/ProfileSection.tsx — hồ sơ: displayName (đếm /80), username/email chỉ đọc
-// (ui_ux_spec.md §3.8; FR-USER-002, AC-013). Dữ liệu Q['me'] = GET /auth/me; lưu = PATCH /users/me các trường đã đổi.
-// Không có ô `avatarUrl` (D-26): client MVP không hiển thị ảnh đại diện, API vẫn giữ trường này.
-import { UpdateMeRequestSchema, type UpdateMeRequest, type UserMe } from '@hustalo/shared';
+// client/src/features/settings/ProfileSection.tsx — hồ sơ: ảnh đại diện (POST /users/me/avatar, field `avatar`, chỉ ảnh
+// ≤ 10 MB), tên hiển thị (1–50 ký tự) và tên người dùng (3–30 ký tự a–z 0–9 _, server chuyển về chữ thường; trùng →
+// USERNAME_ALREADY_EXISTS) lưu bằng PATCH /users/me các trường đã đổi; email chỉ đọc (server không cho đổi).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, type FormEvent } from 'react';
+import { Camera } from 'lucide-react';
+import { useMemo, useRef, type FormEvent } from 'react';
+import { Avatar } from '../../components/ui/Avatar';
 import { Button } from '../../components/ui/Button';
 import { TextField } from '../../components/ui/TextField';
 import { vi } from '../../i18n/vi';
+import { MAX_IMAGE_SIZE_BYTES, type UpdateMeRequest, type UserMe } from '../../lib/api/contract';
 import { ApiError } from '../../lib/api/http';
 import { useAuthStore } from '../../stores/auth.store';
 import { useUiStore } from '../../stores/ui.store';
 import { ME_QUERY_KEY, authApi } from '../auth/auth.api';
-import { errorFields, formErrorMessage, useForm, zodFieldErrors } from '../auth/form';
+import { collectErrors, displayNameError, errorFields, formErrorMessage, useForm, usernameError } from '../auth/form';
 import { DisplayNameCounter } from '../auth/RegisterPage';
 import { SectionSkeleton } from './SectionSkeleton';
 
-type Field = 'displayName';
-const FALLBACK: Record<Field, string> = {
-  displayName: vi.common.required,
-};
+type Field = 'displayName' | 'username';
 
 const toPatch = (v: Record<Field, string>, base: UserMe): UpdateMeRequest => {
   const patch: UpdateMeRequest = {};
-  if (v.displayName !== base.displayName) patch.displayName = v.displayName;
+  if (v.displayName.trim() !== base.displayName) patch.displayName = v.displayName.trim();
+  if (v.username !== base.username) patch.username = v.username;
   return patch;
 };
 
 const validate = (v: Record<Field, string>) =>
-  zodFieldErrors(UpdateMeRequestSchema, { displayName: v.displayName }, v, FALLBACK);
+  collectErrors<Field>({ displayName: displayNameError(v.displayName), username: usernameError(v.username) });
+
+function useApplyMe() {
+  const queryClient = useQueryClient();
+  return (user: UserMe) => {
+    queryClient.setQueryData(ME_QUERY_KEY, user);
+    useAuthStore.getState().setUser(user);
+  };
+}
+
+function AvatarPicker({ me }: { me: UserMe }) {
+  const input = useRef<HTMLInputElement>(null);
+  const apply = useApplyMe();
+  const pushToast = useUiStore((s) => s.pushToast);
+  const upload = useMutation({
+    mutationFn: authApi.uploadAvatar,
+    onSuccess: (user) => {
+      apply(user);
+      pushToast('success', vi.settings.profile.avatarUpdated);
+    },
+    onError: (err) => {
+      pushToast('error', formErrorMessage(err));
+    },
+  });
+  return (
+    <div className="flex items-center gap-4">
+      <Avatar name={me.displayName} src={me.avatarUrl} size={72} />
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          if (!file.type.startsWith('image/')) {
+            pushToast('error', vi.settings.profile.avatarNotImage);
+            return;
+          }
+          if (file.size > MAX_IMAGE_SIZE_BYTES) {
+            pushToast('error', vi.settings.profile.avatarTooLarge);
+            return;
+          }
+          upload.mutate(file);
+        }}
+      />
+      <Button variant="secondary" loading={upload.isPending} onClick={() => input.current?.click()}>
+        <Camera size={18} aria-hidden="true" />
+        {vi.settings.profile.changeAvatar}
+      </Button>
+    </div>
+  );
+}
 
 function ProfileForm({ me }: { me: UserMe }) {
-  const initial = useMemo(() => ({ displayName: me.displayName }), [me]);
+  const initial = useMemo(() => ({ displayName: me.displayName, username: me.username }), [me]);
   const form = useForm<Field>(initial, validate);
-  const queryClient = useQueryClient();
+  const apply = useApplyMe();
   const pushToast = useUiStore((s) => s.pushToast);
 
   const save = useMutation({
     mutationFn: authApi.updateMe,
     onSuccess: (user) => {
-      queryClient.setQueryData(ME_QUERY_KEY, user);
-      useAuthStore.getState().setUser(user);
+      apply(user);
       pushToast('success', vi.settings.saved);
     },
     onError: (err) => {
+      if (err instanceof ApiError && err.code === 'USERNAME_ALREADY_EXISTS') {
+        form.setServerError('username', vi.auth.usernameTaken);
+        return;
+      }
       if (err instanceof ApiError && err.code === 'VALIDATION_ERROR') {
-        const fields = errorFields(err).filter((f): f is Field => f in FALLBACK);
-        if (fields.length > 0) {
-          for (const f of fields) form.setServerError(f, FALLBACK[f]);
+        const field = errorFields(err).find((f): f is Field => f === 'displayName' || f === 'username');
+        if (field) {
+          form.setServerError(field, field === 'username' ? vi.auth.invalidUsername : vi.common.required);
           return;
         }
       }
@@ -62,6 +120,7 @@ function ProfileForm({ me }: { me: UserMe }) {
     save.mutate(patch);
   };
 
+  const username = form.field('username');
   return (
     <form aria-label={vi.settings.sections.profile} noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
       <TextField
@@ -70,7 +129,17 @@ function ProfileForm({ me }: { me: UserMe }) {
         hint={<DisplayNameCounter value={form.values.displayName} />}
         {...form.field('displayName')}
       />
-      <TextField label={vi.settings.profile.username} value={me.username} readOnly />
+      <TextField
+        label={vi.settings.profile.username}
+        autoComplete="username"
+        autoCapitalize="none"
+        spellCheck={false}
+        hint={vi.auth.usernameHint}
+        {...username}
+        onChange={(e) => {
+          username.onChange({ target: { value: e.target.value.toLowerCase() } });
+        }}
+      />
       <TextField label={vi.settings.profile.email} value={me.email} readOnly />
       <div>
         <Button type="submit" loading={save.isPending}>
@@ -90,7 +159,14 @@ export function ProfileSection() {
       <h2 id="settings-profile-title" className="text-lg font-semibold">
         {vi.settings.sections.profile}
       </h2>
-      {data ? <ProfileForm key={data.id} me={data} /> : <SectionSkeleton />}
+      {data ? (
+        <>
+          <AvatarPicker me={data} />
+          <ProfileForm key={`${data.id}:${data.username}:${data.displayName}`} me={data} />
+        </>
+      ) : (
+        <SectionSkeleton />
+      )}
     </section>
   );
 }

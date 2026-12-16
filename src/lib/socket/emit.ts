@@ -1,33 +1,42 @@
-// client/src/lib/socket/emit.ts — emitWithAck(event, payload) → envelope {requestId, payload} (kiến trúc §4.5),
-// chờ ACK tối đa SOCKET_ACK_TIMEOUT_MS; quá hạn → AckTimeoutError (người gọi quyết định retry, ví dụ outbox M3).
-import { SOCKET_ACK_TIMEOUT_MS, type AckCallback, type AckResponse, type ClientToServerEvents } from '@hustalo/shared';
+// client/src/lib/socket/emit.ts — gửi event Socket.IO tới hustalo-server (payload gửi thẳng, không envelope).
+// - emitWithAck: chỉ dùng cho event server gọi ack (presence:list, conversation:join/leave, message:send,
+//   message:seen, call:invite/accept/reject/busy/end). Chờ tối đa SOCKET_ACK_TIMEOUT_MS; quá hạn → AckTimeoutError.
+// - emitFireAndForget: event server không ack (typing:*, message:delivered, call:offer/answer/ice).
+import { SOCKET_ACK_TIMEOUT_MS, type AckResponse } from '../api/contract';
 import { socket } from './socket';
 
 export class AckTimeoutError extends Error {
   override name = 'AckTimeoutError';
 }
 
-type EventName = keyof ClientToServerEvents;
-type PayloadOf<E extends EventName> = Parameters<ClientToServerEvents[E]>[0]['payload'];
-type AckDataOf<E extends EventName> = Parameters<ClientToServerEvents[E]>[1] extends AckCallback<infer D> ? D : never;
-
 /** Phần tối thiểu của socket.timeout(ms).emit(…) (để test bằng emitter giả). */
 export interface AckEmitter {
   timeout(ms: number): {
-    emit(event: string, envelope: unknown, cb: (err: Error | null, res: unknown) => void): unknown;
+    emit(event: string, payload: unknown, cb: (err: Error | null, res: unknown) => void): unknown;
   };
 }
 
-export function emitWithAck<E extends EventName>(
-  event: E,
-  payload: PayloadOf<E>,
+export function emitWithAck<D = unknown>(
+  event: string,
+  payload: unknown,
   target: AckEmitter = socket as unknown as AckEmitter,
-): Promise<AckResponse<AckDataOf<E>>> {
-  const envelope = { requestId: crypto.randomUUID(), payload };
+): Promise<AckResponse<D>> {
   return new Promise((resolve, reject) => {
-    target.timeout(SOCKET_ACK_TIMEOUT_MS).emit(event, envelope, (err, res) => {
-      if (err) reject(new AckTimeoutError(`${event}: không nhận được ACK`));
-      else resolve(res as AckResponse<AckDataOf<E>>);
+    target.timeout(SOCKET_ACK_TIMEOUT_MS).emit(event, payload, (err, res) => {
+      if (err) {
+        reject(new AckTimeoutError(`${event}: không nhận được ACK`));
+        return;
+      }
+      const r = (res ?? {}) as { ok?: boolean; data?: unknown; error?: { code?: string; message?: string } };
+      resolve(
+        r.ok
+          ? { ok: true, data: r.data as D }
+          : { ok: false, error: { code: r.error?.code ?? 'SOCKET_ERROR', message: r.error?.message ?? '' } },
+      );
     });
   });
+}
+
+export function emitFireAndForget(event: string, payload: unknown): void {
+  if (socket.connected) socket.emit(event, payload);
 }

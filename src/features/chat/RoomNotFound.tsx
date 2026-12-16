@@ -1,5 +1,5 @@
-// client/src/features/chat/RoomNotFound.tsx — id sai / 404 → "Không tìm thấy cuộc trò chuyện" (EC-SEC-001);
-// 403 NOT_A_MEMBER → "Bạn không còn là thành viên của cuộc trò chuyện này" (ui_ux_spec.md §2)
+// client/src/features/chat/RoomNotFound.tsx — id sai / 404 → "Không tìm thấy cuộc trò chuyện";
+// 403 CONVERSATION_FORBIDDEN → "Bạn không còn là thành viên của cuộc trò chuyện này"
 import { Link } from 'react-router-dom';
 import { vi } from '../../i18n/vi';
 

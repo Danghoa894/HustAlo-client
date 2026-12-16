@@ -56,9 +56,9 @@ describe('mapMediaError (ui_ux_spec.md §4.4)', () => {
 });
 
 describe('requestMedia (FR-CALL-009)', () => {
-  it('VOICE: chỉ xin micro', async () => {
+  it('AUDIO: chỉ xin micro', async () => {
     const gum = vi.fn(() => Promise.resolve(stream(track('audio'))));
-    const r = await requestMedia('VOICE', { getUserMedia: gum }).promise;
+    const r = await requestMedia('AUDIO', { getUserMedia: gum }).promise;
     expect(gum).toHaveBeenCalledWith({ audio: true, video: false });
     expect(r).toMatchObject({ video: false, warning: null });
   });
@@ -72,7 +72,7 @@ describe('requestMedia (FR-CALL-009)', () => {
 
   it('TC-CALL-MEDIA-001 không có micro → MediaError MIC_NOT_FOUND (không gửi invite)', async () => {
     const gum = vi.fn(() => Promise.reject(dom('NotFoundError')));
-    await expect(requestMedia('VOICE', { getUserMedia: gum }).promise).rejects.toMatchObject({ kind: 'MIC_NOT_FOUND' });
+    await expect(requestMedia('AUDIO', { getUserMedia: gum }).promise).rejects.toMatchObject({ kind: 'MIC_NOT_FOUND' });
   });
 
   it('TC-CALL-MEDIA-003 từ chối quyền → PERMISSION_DENIED (VIDEO không thử lại âm thanh)', async () => {

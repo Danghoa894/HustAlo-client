@@ -1,6 +1,6 @@
 // client/src/features/groups/UserPicker.tsx — tìm người dùng (Q['users','search',q]) và chọn nhiều, chip đã chọn;
 // không cho chọn quá `max` (EC-GROUP-001: chặn chọn quá số chỗ còn lại), bỏ người đã trong nhóm (ui_ux_spec.md §3.4).
-import type { UserPublic } from '@hustalo/shared';
+import type { UserPublic } from '../../lib/api/contract';
 import { X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { vi } from '../../i18n/vi';

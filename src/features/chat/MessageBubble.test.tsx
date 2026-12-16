@@ -1,38 +1,27 @@
-// TC-MSG-018 — mở MessageActions không cần hover (ui_ux_spec.md §3.3 "Menu tin nhắn", §7 "Nhấn giữ bubble",
-// EC-MSG-018): nhấn giữ 500 ms (hủy khi thả sớm / di chuyển > 10 px), chuột phải, Shift+F10 / ContextMenu.
-import type { Message } from '@hustalo/shared';
+// TC-MSG-018 — mở MessageActions không cần hover: nhấn giữ 500 ms (hủy khi thả sớm / di chuyển > 10 px), chuột phải,
+// Shift+F10 / ContextMenu. Cùng với nội dung ảnh/tệp và trích dẫn trả lời.
 import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
+import type { Message } from '../../lib/api/contract';
+import { BOB_ID as BOB, ME_ID as ME, message } from '../../test/fixtures';
 import { MessageBubble } from './MessageBubble';
 
-const ME = '6720a1b2c3d4e5f601234561';
-const BOB = '6720a1b2c3d4e5f601234562';
-
 function msg(senderId: string, over: Partial<Message> = {}): Message {
-  return {
-    id: '6720a1b2c3d4e5f601234601',
-    conversationId: '6720a1b2c3d4e5f6012345aa',
+  return message('6720a1b2c3d4e5f601234601', {
     senderId,
-    sender: { id: senderId, displayName: senderId === ME ? 'Alice' : 'Bob' },
-    senderDeviceId: null,
-    clientMessageId: null,
-    type: 'TEXT',
+    sender: { id: senderId, displayName: senderId === ME ? 'Alice' : 'Bob', avatarUrl: null },
     content: 'xin chào',
-    ciphertext: null,
-    system: null,
-    receipt: null,
     createdAt: new Date(Date.now() - 60_000).toISOString(),
-    editedAt: null,
-    deletedAt: null,
     ...over,
-  };
+  });
 }
 
-function renderBubble(m: Message) {
+function renderBubble(m: Message, replyTo: Message | null = null, onReply = vi.fn()) {
   render(
     <MessageBubble
       message={m}
+      replyTo={replyTo}
       meId={ME}
       mine={m.senderId === ME}
       first
@@ -42,6 +31,7 @@ function renderBubble(m: Message) {
       editing={false}
       onEdit={() => undefined}
       onRecall={() => Promise.resolve(true)}
+      onReply={onReply}
     />,
   );
   return screen.getByRole('article');
@@ -58,7 +48,7 @@ describe('TC-MSG-018 mở menu tin nhắn không cần hover (EC-MSG-018)', () =
     vi.useRealTimers();
   });
 
-  it('TC-MSG-018 nhấn giữ 500 ms trên bubble → mở menu "Sao chép" / "Sửa" / "Thu hồi"', () => {
+  it('TC-MSG-018 nhấn giữ 500 ms trên bubble → mở menu "Trả lời" / "Sao chép" / "Sửa" / "Thu hồi"', () => {
     const bubble = renderBubble(msg(ME));
     fireEvent.pointerDown(bubble, { ...touch, clientX: 50, clientY: 50 });
     act(() => {
@@ -70,6 +60,7 @@ describe('TC-MSG-018 mở menu tin nhắn không cần hover (EC-MSG-018)', () =
     });
     const opened = menu();
     expect(opened).not.toBeNull();
+    expect(screen.getByRole('menuitem', { name: t.chat.reply })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: t.chat.copy })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: t.chat.edit })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: t.chat.recall })).toBeInTheDocument();
@@ -140,7 +131,7 @@ describe('TC-MSG-018 mở menu tin nhắn không cần hover (EC-MSG-018)', () =
     bubble.focus();
     fireEvent.keyDown(bubble, { key: 'F10', shiftKey: true });
     expect(menu()).not.toBeNull();
-    expect(screen.getByRole('menuitem', { name: t.chat.copy })).toHaveFocus();
+    expect(screen.getByRole('menuitem', { name: t.chat.reply })).toHaveFocus();
 
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     expect(menu()).toBeNull();
@@ -157,7 +148,7 @@ describe('TC-MSG-018 mở menu tin nhắn không cần hover (EC-MSG-018)', () =
   });
 
   it('TC-MSG-018 tin không có mục nào (của người khác, đã thu hồi) → không mở, không chặn hành vi mặc định', () => {
-    const bubble = renderBubble(msg(BOB, { content: null, deletedAt: new Date().toISOString() }));
+    const bubble = renderBubble(msg(BOB, { content: null, recalledAt: new Date().toISOString() }));
     const event = createEvent.contextMenu(bubble);
     fireEvent(bubble, event);
     expect(event.defaultPrevented).toBe(false);
@@ -175,5 +166,40 @@ describe('TC-MSG-018 mở menu tin nhắn không cần hover (EC-MSG-018)', () =
     expect(bubble.className).toContain('select-none');
     fireEvent.pointerUp(bubble, touch);
     expect(bubble.className).not.toContain('select-none');
+  });
+});
+
+describe('nội dung tin: ảnh, tệp, trả lời', () => {
+  it('IMAGE → ảnh trong liên kết mở tab mới; FILE → liên kết tải xuống kèm dung lượng', () => {
+    const file = { url: '/uploads/a.png', name: 'a.png', mimeType: 'image/png', size: 2048 };
+    renderBubble(msg(BOB, { type: 'IMAGE', content: null, file }));
+    expect(screen.getByRole('img', { name: 'a.png' })).toHaveAttribute('src', '/uploads/a.png');
+    expect(screen.getByRole('link', { name: t.chat.openImage('a.png') })).toHaveAttribute('target', '_blank');
+  });
+
+  it('FILE → tên tệp, dung lượng, liên kết download', () => {
+    const file = { url: '/uploads/b.pdf', name: 'bao-cao.pdf', mimeType: 'application/pdf', size: 1536 };
+    renderBubble(msg(BOB, { type: 'FILE', content: null, file }));
+    const link = screen.getByRole('link', { name: t.chat.downloadFile('bao-cao.pdf') });
+    expect(link).toHaveAttribute('href', '/uploads/b.pdf');
+    expect(link).toHaveTextContent('1,5 KB');
+  });
+
+  it('URL tệp không an toàn (javascript:) không được render thành liên kết', () => {
+    const file = { url: 'javascript:alert(1)', name: 'x.pdf', mimeType: 'application/pdf', size: 1 };
+    renderBubble(msg(BOB, { type: 'FILE', content: null, file }));
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('trả lời: hiện trích dẫn tin gốc; chọn "Trả lời" gọi onReply', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const original = msg(ME, { id: '6720a1b2c3d4e5f601234600', content: 'câu hỏi' });
+    const onReply = vi.fn();
+    const bubble = renderBubble(msg(BOB, { replyToMessageId: original.id }), original, onReply);
+    expect(bubble).toHaveTextContent('câu hỏi');
+    fireEvent(bubble, createEvent.contextMenu(bubble));
+    fireEvent.click(screen.getByRole('menuitem', { name: t.chat.reply }));
+    expect(onReply).toHaveBeenCalledWith(expect.objectContaining({ replyToMessageId: original.id }));
+    vi.useRealTimers();
   });
 });

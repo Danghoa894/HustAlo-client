@@ -3,7 +3,7 @@
 //   cũ hơn bị bỏ (EC-NET-007).
 // - watchResume: máy ngủ/thức (khoảng trống giữa hai tick > ping interval + timeout → onWake, EC-NET-009);
 //   visibilitychange → visible và sự kiện online → onVisible (xả outbox, EC-NET-008).
-import { SOCKET_PING_INTERVAL_MS, SOCKET_PING_TIMEOUT_MS } from '@hustalo/shared';
+import { SOCKET_PING_INTERVAL_MS, SOCKET_PING_TIMEOUT_MS } from '../api/contract';
 
 export const SYNC_DEBOUNCE_MS = 500;
 

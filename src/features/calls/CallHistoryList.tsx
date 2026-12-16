@@ -1,19 +1,23 @@
 // client/src/features/calls/CallHistoryList.tsx — tab "Cuộc gọi" (ui_ux_spec.md §3.2): icon hướng/nhỡ, tên, loại cuộc gọi,
-// thời lượng mm:ss hoặc nhãn kết cục, thời gian, nút "Gọi lại cho {tên}".
-import type { CallRecord } from '@hustalo/shared';
+// thời lượng mm:ss (cuộc gọi đã trả lời) hoặc nhãn kết cục, thời gian, nút "Gọi lại cho {tên}".
+import type { CallRecord } from '../../lib/api/contract';
 import { useQuery } from '@tanstack/react-query';
 import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from 'lucide-react';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
 import { vi } from '../../i18n/vi';
 import { formatDuration, formatListTime } from '../../lib/time/format';
+import { useAuthStore } from '../../stores/auth.store';
+import { Button } from '../../components/ui/Button';
 import { callsApi, callsKey } from './calls.api';
 import { useCallActions } from './useCallController';
 
 function outcome(c: CallRecord): string {
-  if (c.durationSec !== null) return formatDuration(c.durationSec);
+  if (c.answeredAt !== null && c.status === 'COMPLETED') return formatDuration(c.durationSec);
+  // COMPLETED khi chưa ai trả lời = người gọi tự kết thúc trong lúc đổ chuông.
+  if (c.status === 'COMPLETED') return vi.calls.outcome.CANCELLED;
   const o = vi.calls.outcome as Record<string, string>;
-  return o[c.status] ?? o.FAILED ?? '';
+  return o[c.status] ?? vi.calls.outcome.FAILED;
 }
 
 function Row({ c }: { c: CallRecord }) {
@@ -23,7 +27,7 @@ function Row({ c }: { c: CallRecord }) {
   const name = c.peer.displayName;
   return (
     <li className="flex items-center gap-3 px-4 py-2">
-      <Avatar name={name} size={40} />
+      <Avatar name={name} src={c.peer.avatarUrl} size={40} />
       <div className="flex min-w-0 flex-1 flex-col">
         <span className={`truncate font-medium ${missed ? 'text-danger' : 'text-text'}`} dir="auto">
           {name}
@@ -58,7 +62,8 @@ function Row({ c }: { c: CallRecord }) {
 }
 
 export function CallHistoryList() {
-  const q = useQuery({ queryKey: callsKey, queryFn: () => callsApi.page() });
+  const meId = useAuthStore((s) => s.user?.id ?? '');
+  const q = useQuery({ queryKey: callsKey, queryFn: () => callsApi.list(meId), enabled: meId !== '' });
   if (q.isPending) {
     return (
       <div className="flex justify-center py-8">
@@ -66,7 +71,17 @@ export function CallHistoryList() {
       </div>
     );
   }
-  const items = q.data?.items ?? [];
+  if (q.isError) {
+    return (
+      <div className="flex flex-col items-center gap-3 p-6 text-center">
+        <p className="text-sm text-text-secondary">{vi.calls.loadError}</p>
+        <Button variant="secondary" onClick={() => void q.refetch()}>
+          {vi.common.retry}
+        </Button>
+      </div>
+    );
+  }
+  const items = q.data;
   if (items.length === 0) return <p className="px-4 py-8 text-center text-text-secondary">{vi.calls.historyEmpty}</p>;
   return (
     <ul role="list" className="flex flex-col">

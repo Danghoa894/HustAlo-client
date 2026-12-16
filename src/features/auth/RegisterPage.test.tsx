@@ -2,7 +2,8 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
 import { useAuthStore } from '../../stores/auth.store';
-import { authResponse, calledPath, errorResponse, jsonResponse, requestBody } from '../../test/fixtures';
+import { DISPLAY_NAME_MAX } from '../../lib/api/contract';
+import { calledPath, errorResponse, fakeJwt, okResponse, rawAuth, requestBody } from '../../test/fixtures';
 import { currentPath, renderPage } from '../../test/render';
 import { RegisterPage } from './RegisterPage';
 
@@ -21,7 +22,7 @@ const submit = () => {
   fireEvent.click(screen.getByRole('button', { name: t.auth.submitRegister }));
 };
 
-describe('RegisterPage (ui_ux_spec.md §3.1)', () => {
+describe('RegisterPage', () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
@@ -31,10 +32,12 @@ describe('RegisterPage (ui_ux_spec.md §3.1)', () => {
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
+    localStorage.clear();
   });
 
   it('đăng ký thành công → POST /auth/register (không gửi confirm), lưu phiên, về /chats', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(201, authResponse('tok-reg')));
+    const token = fakeJwt();
+    fetchMock.mockResolvedValueOnce(okResponse(rawAuth(token), 201));
     renderPage(<RegisterPage />, { path: '/register' });
     fillValid();
     submit();
@@ -43,25 +46,30 @@ describe('RegisterPage (ui_ux_spec.md §3.1)', () => {
     });
     expect(calledPath(fetchMock, 0)).toBe('/auth/register');
     const body = requestBody(fetchMock, 0) as Record<string, unknown>;
-    expect(Object.keys(body).sort()).toEqual(['deviceId', 'displayName', 'email', 'password', 'username']);
-    expect(useAuthStore.getState().accessToken).toBe('tok-reg');
+    expect(body).toEqual({
+      email: 'dave@example.com',
+      username: 'dave',
+      displayName: 'Dave Phạm',
+      password: 'Secret123',
+    });
+    expect(useAuthStore.getState().accessToken).toBe(token);
   });
 
   it('username tự chuyển chữ thường, có gợi ý định dạng', () => {
     renderPage(<RegisterPage />, { path: '/register' });
-    change(t.auth.username, 'Dave.Pham');
-    expect(screen.getByLabelText(t.auth.username)).toHaveValue('dave.pham');
+    change(t.auth.username, 'Dave_Pham');
+    expect(screen.getByLabelText(t.auth.username)).toHaveValue('dave_pham');
     expect(screen.getByText(t.auth.usernameHint)).toBeInTheDocument();
     expect(screen.getByText(t.auth.passwordHint)).toBeInTheDocument();
   });
 
   it.each([
-    ['email', t.auth.email, t.auth.emailTaken],
-    ['username', t.auth.username, t.auth.usernameTaken],
-  ])(
-    'TC-AUTH-001 409 CONFLICT details.field=%s → lỗi inline tại trường, focus trường đó',
-    async (field, label, msg) => {
-      fetchMock.mockResolvedValueOnce(errorResponse(409, 'CONFLICT', { details: { field } }));
+    ['email', 'EMAIL_ALREADY_EXISTS', t.auth.email, t.auth.emailTaken],
+    ['username', 'USERNAME_ALREADY_EXISTS', t.auth.username, t.auth.usernameTaken],
+  ] as const)(
+    'TC-AUTH-001 409 trùng %s (%s) → lỗi inline tại trường, focus trường đó',
+    async (field, code, label, msg) => {
+      fetchMock.mockResolvedValueOnce(errorResponse(409, code));
       renderPage(<RegisterPage />, { path: '/register' });
       fillValid();
       submit();
@@ -84,21 +92,34 @@ describe('RegisterPage (ui_ux_spec.md §3.1)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('mật khẩu yếu → "Mật khẩu cần ít nhất 8 ký tự, gồm chữ và số"', () => {
+  it('mật khẩu ngắn hơn 8 ký tự → "Mật khẩu cần 8–64 ký tự"', () => {
     renderPage(<RegisterPage />, { path: '/register' });
     fillValid();
-    change(t.auth.password, 'abcdefgh');
-    change(t.auth.confirmPassword, 'abcdefgh');
+    change(t.auth.password, 'abc1234');
+    change(t.auth.confirmPassword, 'abc1234');
     submit();
     expect(screen.getByText(t.auth.invalidPassword)).toBeInTheDocument();
   });
 
   it('displayName: bộ đếm chỉ hiện khi còn ≤ 20 ký tự', () => {
     renderPage(<RegisterPage />, { path: '/register' });
-    change(t.auth.displayName, 'a'.repeat(59));
-    expect(screen.queryByText('59/80')).toBeNull();
-    change(t.auth.displayName, 'a'.repeat(60));
-    expect(screen.getByText('60/80')).toBeInTheDocument();
+    const near = DISPLAY_NAME_MAX - 20;
+    change(t.auth.displayName, 'a'.repeat(near - 1));
+    expect(screen.queryByText(`${near - 1}/${DISPLAY_NAME_MAX}`)).toBeNull();
+    change(t.auth.displayName, 'a'.repeat(near));
+    expect(screen.getByText(`${near}/${DISPLAY_NAME_MAX}`)).toBeInTheDocument();
+  });
+
+  it('400 VALIDATION_ERROR với details Zod (path mảng) → lỗi gắn vào trường', async () => {
+    fetchMock.mockResolvedValueOnce(
+      errorResponse(400, 'VALIDATION_ERROR', { details: [{ path: ['username'], message: 'Invalid' }] }),
+    );
+    renderPage(<RegisterPage />, { path: '/register' });
+    fillValid();
+    submit();
+    await waitFor(() => {
+      expect(screen.getByLabelText(t.auth.username)).toHaveAttribute('aria-invalid', 'true');
+    });
   });
 
   it('TC-SEC-005 429 → "Bạn đã thử quá nhiều lần…" theo Retry-After, nút disabled', async () => {

@@ -1,21 +1,19 @@
-// client/src/features/chat/ChatRoomPane.tsx — khung phòng chat M2 (ui_ux_spec.md §2, §3.3):
-// - id không khớp ^[a-f0-9]{24}$ hoặc 404 → RoomNotFound (EC-SEC-001); 403 NOT_A_MEMBER → "Bạn không còn là thành viên…".
-// - Q['conversation', id]; vào room bằng conversation:join khi socket đã kết nối, rời bằng conversation:leave.
-// - Bị xóa khỏi nhóm khi đang mở → modal "Bạn đã bị xóa khỏi nhóm {tên}" [Đóng] → /chats (EC-GROUP-007).
-// - M3: MessageList + Composer (BlockedComposerNotice khi canMessage = false); phòng đang mở ghi vào chat.store để
-//   sync sau reconnect; useReadReceipts gửi message:read khi tab hiển thị.
-// - M7 SECRET: E2eeBadge + SafetyNumberDialog, IdentityChangedBanner (+ dòng hệ thống cục bộ), composer khóa khi identity
-//   đã xác minh bị đổi, banner khi device này chưa dùng được Secret Chat (đủ 5 thiết bị); tin gửi qua outbox được mã hóa.
-import { EVENTS, type Conversation, type Message } from '@hustalo/shared';
+// client/src/features/chat/ChatRoomPane.tsx — khung phòng chat:
+// - id không khớp ^[a-f0-9]{24}$ hoặc 404 → RoomNotFound; 403 CONVERSATION_FORBIDDEN → "Bạn không còn là thành viên…".
+// - Q['conversation', id]; vào room bằng conversation:join khi socket đã kết nối (server đã tự cho vào mọi room lúc
+//   kết nối, join lại để chắc chắn với hội thoại vừa tạo), rời bằng conversation:leave.
+// - Bị xóa khỏi nhóm khi đang mở (conversation:member_removed với userId = mình) → modal → /chats.
+// - MessageList + Composer (trả lời, đính kèm, sửa); phòng đang mở ghi vào chat.store để sync sau reconnect;
+//   useReadReceipts gửi message:seen khi tab hiển thị; ô tìm tin nhắn bật từ header.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Avatar } from '../../components/ui/Avatar';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Banner } from '../../components/ui/Banner';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { Spinner } from '../../components/ui/Spinner';
 import { vi } from '../../i18n/vi';
+import { EVENTS, type Conversation, type Message } from '../../lib/api/contract';
 import { ApiError } from '../../lib/api/http';
 import { emitWithAck } from '../../lib/socket/emit';
 import { socket } from '../../lib/socket/socket';
@@ -23,25 +21,19 @@ import { serverNow } from '../../lib/time/server-clock';
 import { useAuthStore } from '../../stores/auth.store';
 import { useChatStore } from '../../stores/chat.store';
 import { useOutboxStore } from '../../stores/outbox.store';
-import { useTypingStore } from '../../stores/typing.store';
 import { useSocketStore } from '../../stores/socket.store';
-import { useE2eeStore } from '../../stores/e2ee.store';
-import { IdentityChangedBanner } from '../e2ee/IdentityChangedBanner';
-import { useSecretSession, type SecretSession } from '../e2ee/useSecretSession';
-import { SafetyNumberDialog } from '../settings/SafetyNumberDialog';
 import { findSummary } from '../conversations/cache';
 import { conversationKeys, conversationsApi } from '../conversations/conversations.api';
-import { useToggleBlock } from '../users/users.api';
-import { BlockedComposerNotice } from './BlockedComposerNotice';
+import { ChatHeader, roomAvatar, roomName } from './ChatHeader';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
+import { MessageSearchPanel } from './MessageSearchPanel';
+import { RoomNotFound } from './RoomNotFound';
 import { TypingIndicator } from './TypingIndicator';
-import { canEditOrRecall } from './message-state';
+import { canEdit } from './message-state';
 import { useMessages } from './useMessages';
 import { useReadReceipts } from './useReadReceipts';
 import { useMessageMutations, useSendMessage } from './useSendMessage';
-import { ChatHeader, roomName } from './ChatHeader';
-import { RoomNotFound } from './RoomNotFound';
 
 export const CONVERSATION_ID_PATTERN = /^[a-f0-9]{24}$/;
 
@@ -50,55 +42,34 @@ function Room({ id }: { id: string }) {
   const connected = useSocketStore((s) => s.connectionState === 'connected');
   const navigate = useNavigate();
   const [removedFrom, setRemovedFrom] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const q = useQuery({ queryKey: conversationKeys.one(id), queryFn: () => conversationsApi.get(id) });
   const title = q.data ? roomName(q.data, meId) : '';
-  const secret = useSecretSession(q.data, meId);
-  const deviceLimit = useE2eeStore((s) => s.device === 'LIMIT');
-  const [safetyOpen, setSafetyOpen] = useState(false);
 
   useEffect(() => {
     if (!connected) return;
-    emitWithAck(EVENTS.CONVERSATION_JOIN, { conversationId: id })
-      .then((res) => {
-        // typingUserIds trong ACK: ai đang gõ lúc mở phòng (FR-CHAT-005)
-        if (res.ok) for (const u of res.data.typingUserIds) useTypingStore.getState().setTyping(id, u, true);
-      })
-      .catch(() => undefined);
+    emitWithAck(EVENTS.CONVERSATION_JOIN, { conversationId: id }).catch(() => undefined);
     return () => {
       emitWithAck(EVENTS.CONVERSATION_LEAVE, { conversationId: id }).catch(() => undefined);
     };
   }, [id, connected]);
 
   useEffect(() => {
-    const onRemoved = (p: { conversationId: string; userId: string; reason: 'REMOVED' | 'LEFT' }) => {
-      if (p.conversationId !== id || p.userId !== meId) return;
-      if (p.reason === 'REMOVED') setRemovedFrom(title);
-      else void navigate('/chats', { replace: true });
+    const onRemoved = (p: { conversationId: string; userId: string }) => {
+      if (p.conversationId === id && p.userId === meId) setRemovedFrom(title);
     };
     socket.on(EVENTS.CONVERSATION_MEMBER_REMOVED, onRemoved);
     return () => {
       socket.off(EVENTS.CONVERSATION_MEMBER_REMOVED, onRemoved);
     };
-  }, [id, meId, title, navigate]);
+  }, [id, meId, title]);
 
   if (removedFrom !== null) {
+    const leave = () => {
+      void navigate('/chats', { replace: true });
+    };
     return (
-      <Modal
-        open
-        title={vi.chat.removedFromGroup(removedFrom)}
-        onClose={() => {
-          void navigate('/chats', { replace: true });
-        }}
-        footer={
-          <Button
-            onClick={() => {
-              void navigate('/chats', { replace: true });
-            }}
-          >
-            {vi.common.close}
-          </Button>
-        }
-      >
+      <Modal open title={vi.chat.removedFromGroup(removedFrom)} onClose={leave} footer={<Button onClick={leave}>{vi.common.close}</Button>}>
         {null}
       </Modal>
     );
@@ -112,67 +83,41 @@ function Room({ id }: { id: string }) {
   }
   if (q.isError) {
     const err = q.error;
-    return <RoomNotFound notMember={err instanceof ApiError && err.code === 'NOT_A_MEMBER'} />;
+    return <RoomNotFound notMember={err instanceof ApiError && err.code === 'CONVERSATION_FORBIDDEN'} />;
   }
-  const openSafety = () => {
-    setSafetyOpen(true);
-  };
   return (
     <section aria-label={title} className="flex h-full flex-col">
       <ChatHeader
         conversation={q.data}
-        {...(secret ? { secretStatus: secret.status, onOpenSafetyNumber: openSafety } : {})}
+        onToggleSearch={() => {
+          setSearchOpen((v) => !v);
+        }}
       />
-      {secret && deviceLimit ? (
-        <Banner tone="warning">
-          <span className="min-w-0 flex-1">{vi.e2ee.deviceLimit}</span>
-          <Link to="/settings/devices" className="underline">
-            {vi.e2ee.manageDevices}
-          </Link>
-        </Banner>
-      ) : null}
-      {secret && secret.changed.length > 0 ? (
-        <IdentityChangedBanner peerName={title} onView={openSafety} onAccept={secret.accept} />
-      ) : null}
-      <RoomBody conversation={q.data} meId={meId} title={title} secret={secret} />
-      {secret ? (
-        <SafetyNumberDialog
-          open={safetyOpen}
-          meId={meId}
-          peerName={title}
-          devices={secret.peerDevices}
-          onVerify={(address) => secret.setVerified(address, true)}
+      {searchOpen ? (
+        <MessageSearchPanel
+          conversationId={id}
           onClose={() => {
-            setSafetyOpen(false);
+            setSearchOpen(false);
           }}
         />
       ) : null}
+      <RoomBody conversation={q.data} meId={meId} title={title} />
     </section>
   );
 }
 
-function RoomBody({
-  conversation,
-  meId,
-  title,
-  secret,
-}: {
-  conversation: Conversation;
-  meId: string;
-  title: string;
-  secret: SecretSession | null;
-}) {
+function RoomBody({ conversation, meId, title }: { conversation: Conversation; meId: string; title: string }) {
   const id = conversation.id;
   const queryClient = useQueryClient();
   const { query, loadOlder, loadingOlder, olderError } = useMessages(id);
-  const send = useSendMessage(id, secret?.peerId);
+  const { sendText, sendFile, uploading } = useSendMessage(id);
   const { edit, recall } = useMessageMutations(id);
-  const toggleBlock = useToggleBlock();
   const [editing, setEditing] = useState<Message | null>(null);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   // Cursor đọc lúc mở phòng: ngăn "Tin nhắn chưa đọc" đứng yên dù đọc tới đâu trong lúc đang mở.
   const [unreadAfterId] = useState(() => {
     const s = findSummary(queryClient, id);
-    return s && s.unreadCount > 0 ? (s.myLastReadMessageId ?? '') : null;
+    return s?.hasUnread ? (s.myLastReadMessageId ?? '') : null;
   });
   const messages = query.data?.items ?? [];
   const hasPending = useOutboxStore((st) => st.items.some((i) => i.conversationId === id));
@@ -185,11 +130,7 @@ function RoomBody({
     };
   }, [id]);
 
-  const peer = conversation.members.find((m) => m.userId !== meId);
-  const lastEditable =
-    conversation.type === 'SECRET'
-      ? null
-      : (messages.filter((m) => m.senderId === meId && canEditOrRecall(m, meId, serverNow())).at(-1) ?? null);
+  const lastEditable = messages.filter((m) => canEdit(m, meId, serverNow())).at(-1) ?? null;
 
   let body;
   if (query.isPending) {
@@ -210,7 +151,7 @@ function RoomBody({
   } else if (messages.length === 0 && !hasPending && conversation.type !== 'GROUP') {
     body = (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-text-secondary">
-        <Avatar name={title} size={64} />
+        <Avatar name={title} src={roomAvatar(conversation, meId)} size={64} />
         <p className="text-base font-medium text-text">{title}</p>
         <p className="text-sm">{vi.chat.sayHello(title)}</p>
       </div>
@@ -227,8 +168,15 @@ function RoomBody({
         unreadAfterId={unreadAfterId}
         editingId={editing?.id ?? null}
         onLoadOlder={loadOlder}
-        onEdit={setEditing}
+        onEdit={(m) => {
+          setReplyingTo(null);
+          setEditing(m);
+        }}
         onRecall={(m) => recall(m.id)}
+        onReply={(m) => {
+          setEditing(null);
+          setReplyingTo(m);
+        }}
       />
     );
   }
@@ -236,36 +184,25 @@ function RoomBody({
   return (
     <>
       {body}
-      {secret && secret.changed.length > 0 ? (
-        // Dòng hệ thống cục bộ (client-only, không lưu server — FR-E2EE-006).
-        <p role="status" className="px-4 py-1 text-center text-xs text-text-secondary">
-          {vi.e2ee.identityChanged(title)}
-        </p>
-      ) : null}
       <TypingIndicator conversation={conversation} meId={meId} />
-      {conversation.type !== 'GROUP' && !conversation.canMessage ? (
-        <BlockedComposerNotice
-          blockedByMe={conversation.blockedByMe}
-          busy={toggleBlock.isPending}
-          onUnblock={() => {
-            if (peer) toggleBlock.mutate({ userId: peer.userId, block: false });
-          }}
-        />
-      ) : (
-        <Composer
-          key={id}
-          conversationId={id}
-          editing={editing}
-          lastEditable={lastEditable}
-          onSend={send}
-          onStartEdit={setEditing}
-          onSaveEdit={(m, text) => edit(m.id, text)}
-          onCancelEdit={() => {
-            setEditing(null);
-          }}
-          disabledReason={secret?.blocked ? vi.e2ee.confirmNewSafetyNumber : null}
-        />
-      )}
+      <Composer
+        key={id}
+        conversationId={id}
+        editing={editing}
+        replyingTo={replyingTo}
+        lastEditable={lastEditable}
+        uploading={uploading}
+        onSend={sendText}
+        onSendFile={sendFile}
+        onStartEdit={setEditing}
+        onSaveEdit={(m, text) => edit(m.id, text)}
+        onCancelEdit={() => {
+          setEditing(null);
+        }}
+        onCancelReply={() => {
+          setReplyingTo(null);
+        }}
+      />
     </>
   );
 }

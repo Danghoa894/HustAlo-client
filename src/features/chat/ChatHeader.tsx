@@ -1,9 +1,7 @@
-// client/src/features/chat/ChatHeader.tsx — header phòng chat (ui_ux_spec.md §3.3): ← (mobile), avatar, tên,
-// dòng phụ "{n} thành viên" (GROUP) hoặc "Đang hoạt động" / lastSeen (DIRECT/SECRET, M4; degraded → không hiện);
-// nút gọi thoại / video (M5: ẩn với GROUP — D-22; aria-disabled + tooltip khi thiếu HTTPS/WebRTC hoặc không nhắn được),
-// E2eeBadge (M7, chỉ SECRET).
-import type { Conversation } from '@hustalo/shared';
-import { ArrowLeft, Phone, Video } from 'lucide-react';
+// client/src/features/chat/ChatHeader.tsx — header phòng chat: ← (mobile), avatar, tên, dòng phụ "{n} thành viên"
+// (GROUP) hoặc "Đang hoạt động" / lần truy cập cuối (DIRECT); nút tìm tin nhắn; nút gọi thoại / video (chỉ DIRECT —
+// server gọi 1-1 theo receiverId; aria-disabled + tooltip khi thiếu HTTPS/WebRTC hoặc vừa bị giới hạn tốc độ).
+import { ArrowLeft, Phone, Search, Video } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Avatar } from '../../components/ui/Avatar';
 import { vi } from '../../i18n/vi';
@@ -15,13 +13,13 @@ import { useCallActions } from '../calls/useCallController';
 import { serverNow } from '../../lib/time/server-clock';
 import { OnlineDot } from '../presence/OnlineDot';
 import { formatLastSeen } from '../presence/presence-text';
-import { usePresence, useWatchPresence } from '../presence/usePresence';
-import type { SecretStatus } from '../e2ee/useSecretSession';
-import { E2eeBadge } from './E2eeBadge';
+import { usePresence } from '../presence/usePresence';
+import type { Conversation, UserPublic } from '../../lib/api/contract';
+import { IconButton } from '../../components/ui/IconButton';
 import { RoomMenu } from './RoomMenu';
 
-function PresenceLine({ userId }: { userId: string | undefined }) {
-  const p = usePresence(userId);
+function PresenceLine({ peer }: { peer: UserPublic | undefined }) {
+  const p = usePresence(peer?.id, peer?.lastSeenAt ?? null);
   if (!p) return null;
   if (p.status === 'ONLINE') return <p className="text-sm text-text-secondary">{vi.presence.online}</p>;
   if (!p.lastSeenAt) return null;
@@ -58,12 +56,10 @@ function CallButtons({ conversation, meId }: { conversation: Conversation; meId:
     ? support.reason === 'INSECURE_CONTEXT'
       ? vi.calls.insecure
       : vi.calls.unsupported
-    : !conversation.canMessage
-      ? vi.calls.inviteError.USER_BLOCKED
-      : rateBlocked
-        ? vi.calls.inviteError.RATE_LIMITED
-        : null;
-  const button = (callType: 'VOICE' | 'VIDEO') => {
+    : rateBlocked
+      ? vi.calls.inviteError.RATE_LIMITED
+      : null;
+  const button = (callType: 'AUDIO' | 'VIDEO') => {
     const label = callType === 'VIDEO' ? vi.calls.callVideo(peer.displayName) : vi.calls.callVoice(peer.displayName);
     return (
       <button
@@ -87,7 +83,7 @@ function CallButtons({ conversation, meId }: { conversation: Conversation; meId:
   };
   return (
     <>
-      {button('VOICE')}
+      {button('AUDIO')}
       {button('VIDEO')}
     </>
   );
@@ -98,21 +94,16 @@ export function roomName(c: Conversation, meId: string): string {
   return c.members.find((m) => m.userId !== meId)?.user.displayName ?? '';
 }
 
-export function ChatHeader({
-  conversation,
-  secretStatus,
-  onOpenSafetyNumber,
-}: {
-  conversation: Conversation;
-  /** Chỉ SECRET (M7). */
-  secretStatus?: SecretStatus;
-  onOpenSafetyNumber?: () => void;
-}) {
+export function roomAvatar(c: Conversation, meId: string): string | null {
+  if (c.type === 'GROUP') return c.avatarUrl;
+  return c.members.find((m) => m.userId !== meId)?.user.avatarUrl ?? null;
+}
+
+export function ChatHeader({ conversation, onToggleSearch }: { conversation: Conversation; onToggleSearch: () => void }) {
   const meId = useAuthStore((s) => s.user?.id ?? '');
   const name = roomName(conversation, meId);
-  const peerId =
-    conversation.type === 'GROUP' ? undefined : conversation.members.find((m) => m.userId !== meId)?.userId;
-  useWatchPresence(peerId ? [peerId] : []);
+  const peer = conversation.type === 'GROUP' ? undefined : conversation.members.find((m) => m.userId !== meId)?.user;
+  const peerId = peer?.id;
   return (
     <header className="sticky top-0 z-sticky flex items-center gap-3 border-b border-border bg-surface-2 px-2 pb-2 pt-[max(8px,var(--safe-top))] md:px-4">
       <Link
@@ -123,27 +114,26 @@ export function ChatHeader({
         <ArrowLeft size={20} aria-hidden="true" />
       </Link>
       <span className="relative shrink-0">
-        <Avatar name={name} size={40} />
+        <Avatar name={name} src={roomAvatar(conversation, meId)} size={40} />
         <OnlineDot userId={peerId} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col">
         <h2 dir="auto" className="truncate text-md font-semibold text-text" tabIndex={-1}>
           {name}
         </h2>
-        {conversation.type === 'SECRET' && secretStatus ? (
-          <E2eeBadge status={secretStatus} onOpen={onOpenSafetyNumber ?? (() => undefined)} />
-        ) : null}
         {conversation.type === 'GROUP' ? (
           <p className="text-sm text-text-secondary">{vi.chat.memberCount(conversation.memberCount)}</p>
         ) : (
-          <PresenceLine userId={peerId} />
+          <PresenceLine peer={peer} />
         )}
       </div>
-      <CallButtons conversation={conversation} meId={meId} />
-      <RoomMenu
-        conversation={conversation}
-        {...(onOpenSafetyNumber ? { onVerifySafetyNumber: onOpenSafetyNumber } : {})}
+      <IconButton
+        label={vi.chat.searchMessages}
+        icon={<Search size={20} aria-hidden="true" />}
+        onClick={onToggleSearch}
       />
+      <CallButtons conversation={conversation} meId={meId} />
+      <RoomMenu conversation={conversation} />
     </header>
   );
 }

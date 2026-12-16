@@ -1,14 +1,10 @@
 // client/src/features/settings/SettingsPage.tsx — /settings và /settings/:section (ui_ux_spec.md §2, §3.8).
 // Mobile: /settings chỉ hiện menu, /settings/:section chỉ hiện nội dung (nút ← về /settings).
-// Tablet/desktop: 2 cột menu 280 px + nội dung; /settings hiện Hồ sơ. Section chưa có ở M1 → /settings/profile.
+// Tablet/desktop: 2 cột menu 280 px + nội dung; /settings hiện Hồ sơ. Section không tồn tại → /settings/profile.
 import { ArrowLeft } from 'lucide-react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { vi } from '../../i18n/vi';
-import { BlockedSection } from './BlockedSection';
-import { DevicesSection } from './DevicesSection';
-import { PrivacySection } from './PrivacySection';
 import { ProfileSection } from './ProfileSection';
-import { SecuritySection } from './SecuritySection';
 import { SETTINGS_SECTIONS, SettingsNav, type SettingsSection } from './SettingsNav';
 import { ThemeSection } from './ThemeSection';
 
@@ -37,11 +33,7 @@ export function SettingsPage() {
           </Link>
         ) : null}
         {active === 'profile' ? <ProfileSection /> : null}
-        {active === 'privacy' ? <PrivacySection /> : null}
-        {active === 'devices' ? <DevicesSection /> : null}
-        {active === 'blocked' ? <BlockedSection /> : null}
         {active === 'theme' ? <ThemeSection /> : null}
-        {active === 'security' ? <SecuritySection /> : null}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@
 // - networkQuality từ getStats mỗi 2 s: mất gói > 5% hoặc RTT > 400 ms trong 3 mẫu liên tiếp → 'poor'; 3 mẫu tốt → 'good'.
 // - VIDEO: framesReceived của bên kia đứng yên ≥ REMOTE_VIDEO_STALL_MS → onRemoteVideoStalled(true) (EC-CALL-MEDIA-011).
 // - Track cục bộ ended → lấy lại 1 lần; audio thất bại → onFatalMedia, video thất bại → onVideoLost (EC-CALL-MEDIA-007).
-import { ICE_DISCONNECTED_GRACE_MS, REMOTE_VIDEO_STALL_MS, type IceServer } from '@hustalo/shared';
+import { ICE_DISCONNECTED_GRACE_MS, REMOTE_VIDEO_STALL_MS, type IceServer } from '../api/contract';
 import { CandidateQueue, type IceCandidateInit } from './candidate-queue';
 
 export type ConnectionReport = 'connected' | 'disconnected' | 'failed';

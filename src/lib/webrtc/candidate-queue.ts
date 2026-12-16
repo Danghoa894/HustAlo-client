@@ -2,7 +2,7 @@
 // xếp hàng tối đa CALL_ICE_QUEUE_MAX, dedupe theo chuỗi candidate trong cùng revision, candidate revision cũ bị bỏ
 // (EC-CALL-SIG-008/009/010). `remoteDescriptionSet(revision)` được gọi sau setRemoteDescription của offer/answer
 // revision đó (ICE restart → revision mới, reset hàng đợi).
-import { CALL_ICE_QUEUE_MAX } from '@hustalo/shared';
+import { CALL_ICE_QUEUE_MAX } from '../api/contract';
 
 export interface IceCandidateInit {
   candidate: string; // "" = end-of-candidates

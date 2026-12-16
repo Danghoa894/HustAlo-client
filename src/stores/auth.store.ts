@@ -1,25 +1,32 @@
-// client/src/stores/auth.store.ts — access token CHỈ trong RAM (kiến trúc §6.3), user, expiresAt.
-// `bootstrapped`: đã thử /auth/refresh lúc khởi động (RequireAuth, ui_ux_spec.md §2).
-// `sessionEnded`: lý do hiển thị SessionModal (ui_ux_spec.md §3.9).
-import type { AuthResponse, SessionRevokeReason, UserMe } from '@hustalo/shared';
+// client/src/stores/auth.store.ts — access token CHỈ trong RAM, user, expiresAt (JWT exp). Refresh token do
+// lib/api/token-storage.ts giữ (server trả trong body). `bootstrapped`: đã thử khôi phục phiên lúc khởi động.
+// `sessionEnded`: phiên hết hạn ngoài ý muốn → SessionModal.
+import type { UserMe } from '../lib/api/contract';
+import { jwtExpiresAt, writeRefreshToken } from '../lib/api/token-storage';
 import { create } from 'zustand';
 
-export type SessionEndReason = Exclude<SessionRevokeReason, 'LOGOUT'> | 'EXPIRED';
+export type SessionEndReason = 'EXPIRED';
+
+export interface SessionInput {
+  accessToken: string;
+  refreshToken: string;
+  user?: UserMe;
+}
 
 export interface AuthState {
   accessToken: string | null;
-  /** Epoch ms của accessTokenExpiresAt. */
+  /** Epoch ms hết hạn access token (claim exp). */
   expiresAt: number | null;
   user: UserMe | null;
   bootstrapped: boolean;
   sessionEnded: SessionEndReason | null;
-  /** Người dùng chủ động đăng xuất (hoặc LOGOUT từ tab khác): RequireAuth về /login, không kèm ?next=. */
+  /** Người dùng chủ động đăng xuất: RequireAuth về /login, không kèm ?next=. */
   signedOut: boolean;
-  setSession: (session: AuthResponse) => void;
+  setSession: (session: SessionInput) => void;
   setUser: (user: UserMe) => void;
   clearSession: () => void;
   signOut: () => void;
-  /** Xóa phiên và mở SessionModal với lý do tương ứng. */
+  /** Xóa phiên và mở SessionModal. */
   endSession: (reason: SessionEndReason) => void;
   dismissSessionEnded: () => void;
   markBootstrapped: () => void;
@@ -33,25 +40,29 @@ export const useAuthStore = create<AuthState>((set) => ({
   sessionEnded: null,
   signedOut: false,
   setSession: (s) => {
-    set({
+    writeRefreshToken(s.refreshToken);
+    set((prev) => ({
       accessToken: s.accessToken,
-      expiresAt: Date.parse(s.accessTokenExpiresAt),
-      user: s.user,
+      expiresAt: jwtExpiresAt(s.accessToken),
+      user: s.user ?? prev.user,
       bootstrapped: true,
       sessionEnded: null,
       signedOut: false,
-    });
+    }));
   },
   setUser: (user) => {
     set({ user });
   },
   clearSession: () => {
+    writeRefreshToken(null);
     set({ ...EMPTY, bootstrapped: true });
   },
   signOut: () => {
+    writeRefreshToken(null);
     set({ ...EMPTY, bootstrapped: true, signedOut: true });
   },
   endSession: (reason) => {
+    writeRefreshToken(null);
     set({ ...EMPTY, bootstrapped: true, sessionEnded: reason });
   },
   dismissSessionEnded: () => {
