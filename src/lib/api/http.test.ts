@@ -4,7 +4,10 @@ import { ApiError, NetworkError, http, setTokenRefresher } from './http';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-const fail = (code: string, message = 'x', details?: unknown) => ({ success: false, error: { code, message, details } });
+const fail = (code: string, message = 'x', details?: unknown) => ({
+  success: false,
+  error: { code, message, details },
+});
 
 describe('lib/api/http', () => {
   const fetchMock = vi.fn<typeof fetch>();

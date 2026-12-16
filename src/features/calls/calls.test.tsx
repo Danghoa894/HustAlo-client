@@ -1,18 +1,21 @@
 // Unit UI cuộc gọi (ui_ux_spec.md §3.2 tab Cuộc gọi, §3.3 nút gọi, §3.5–3.7, §4.3, §4.4). Controller giả: kiểm màn
 // hình đọc S.call đúng và gọi đúng hành động; logic điều phối nằm ở call-controller.test.ts.
-import type { CallPage, Conversation } from '../../lib/api/contract';
+import type { Conversation } from '../../lib/api/contract';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../stores/auth.store';
 import { useCallStore, type ActiveCall } from '../../stores/call.store';
-import { jsonResponse, urlOf, userMe } from '../../test/fixtures';
+import { BOB as BOB_USER, directConversation, okResponse, rawUserPublic, urlOf, userMe } from '../../test/fixtures';
 import { renderPage } from '../../test/render';
 
 vi.mock('../../lib/socket/socket', async () => {
   const { FakeSocket } = await import('../../test/fake-socket');
   return { socket: new FakeSocket(), bindConnectionState: () => () => undefined };
 });
-vi.mock('../../lib/socket/emit', () => ({ emitWithAck: vi.fn(() => Promise.resolve({ ok: true, data: {} })) }));
+vi.mock('../../lib/socket/emit', () => ({
+  emitWithAck: vi.fn(() => Promise.resolve({ ok: true, data: {} })),
+  emitFireAndForget: vi.fn(),
+}));
 const support = vi.hoisted(() => {
   const holder: { value: { ok: true } | { ok: false; reason: 'INSECURE_CONTEXT' | 'UNSUPPORTED' } } = {
     value: { ok: true },
@@ -56,11 +59,8 @@ const active = (over: Partial<ActiveCall> = {}): ActiveCall => ({
   callType: 'VIDEO',
   role: 'caller',
   peer: BOB,
-  status: 'INITIATED',
-  version: 1,
-  endReason: null,
+  status: 'RINGING',
   connectedAt: null,
-  ringExpiresAt: null,
   ...over,
 });
 
@@ -127,7 +127,7 @@ describe('IncomingCallScreen (§3.5)', () => {
       incoming: {
         callId: CALL,
         conversationId: CONV,
-        callType: 'VOICE',
+        callType: 'AUDIO',
         caller: BOB,
         ringExpiresAt: '2099-01-01T00:00:00.000Z',
       },
@@ -176,8 +176,8 @@ describe('CallOverlay — gọi đi (§3.6)', () => {
     expect(actions.hangup).toHaveBeenCalled();
   });
 
-  it('INITIATED "Đang gọi…", RINGING "Đang đổ chuông…" (aria-live assertive)', () => {
-    useCallStore.getState().patch({ call: active(), localPhase: 'IN_CALL' });
+  it('chờ ACK call:invite "Đang gọi…", RINGING "Đang đổ chuông…" (aria-live assertive)', () => {
+    useCallStore.getState().patch({ call: active({ callId: null, status: null }), localPhase: 'IN_CALL' });
     const { rerender } = render(<CallOverlay />);
     expect(screen.getByText('Đang gọi…').closest('[aria-live]')).toHaveAttribute('aria-live', 'assertive');
     act(() => {
@@ -250,8 +250,8 @@ describe('CallOverlay — đang gọi (§3.7)', () => {
     expect(actions.hangup).toHaveBeenCalled();
   });
 
-  it('VOICE: không có nút camera', () => {
-    useCallStore.getState().patch({ call: active({ status: 'CONNECTED', callType: 'VOICE' }), localPhase: 'IN_CALL' });
+  it('AUDIO: không có nút camera', () => {
+    useCallStore.getState().patch({ call: active({ status: 'CONNECTED', callType: 'AUDIO' }), localPhase: 'IN_CALL' });
     render(<CallOverlay />);
     expect(screen.queryByRole('button', { name: 'Tắt camera' })).toBeNull();
   });
@@ -318,48 +318,19 @@ describe('Media phía nhận (§4.3, §4.4)', () => {
 });
 
 describe('Nút gọi trong ChatHeader (§3.3, §6.2)', () => {
-  const conv = (over: Partial<Conversation> = {}): Conversation => ({
-    id: CONV,
-    type: 'DIRECT',
-    title: null,
-    createdBy: ME,
-    memberCount: 2,
-    members: [
-      {
-        userId: ME,
-        user: { ...BOB, id: ME, username: 'alice', displayName: 'Alice' },
-        role: 'MEMBER',
-        joinedAt: '2026-10-01T00:00:00.000Z',
-        lastDeliveredMessageId: null,
-        lastReadMessageId: null,
-      },
-      {
-        userId: BOB.id,
-        user: { ...BOB, username: 'bob' },
-        role: 'MEMBER',
-        joinedAt: '2026-10-01T00:00:00.000Z',
-        lastDeliveredMessageId: null,
-        lastReadMessageId: null,
-      },
-    ],
-    lastMessageAt: '2026-10-01T00:00:00.000Z',
-    blockedByMe: false,
-    canMessage: true,
-    createdAt: '2026-10-01T00:00:00.000Z',
-    updatedAt: '2026-10-01T00:00:00.000Z',
-    ...over,
-  });
+  const conv = (over: Partial<Conversation> = {}): Conversation => directConversation({ id: CONV, ...over });
+  const header = (c: Conversation) => <ChatHeader conversation={c} onToggleSearch={() => undefined} />;
 
   it('DIRECT: "Gọi thoại cho Bob" / "Gọi video cho Bob" → startCall với đúng loại', () => {
-    renderPage(<ChatHeader conversation={conv()} />, { path: '/chats/:id', at: `/chats/${CONV}` });
+    renderPage(header(conv()), { path: '/chats/:id', at: `/chats/${CONV}` });
     fireEvent.click(screen.getByRole('button', { name: 'Gọi video cho Bob' }));
     expect(actions.startCall).toHaveBeenCalledWith({ conversationId: CONV, callType: 'VIDEO', peer: BOB });
     fireEvent.click(screen.getByRole('button', { name: 'Gọi thoại cho Bob' }));
-    expect(actions.startCall).toHaveBeenLastCalledWith({ conversationId: CONV, callType: 'VOICE', peer: BOB });
+    expect(actions.startCall).toHaveBeenLastCalledWith({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
   });
 
   it('TC-AC-086 TC-CALL-SIG-012 GROUP: không có nút gọi (D-22)', () => {
-    renderPage(<ChatHeader conversation={conv({ type: 'GROUP', title: 'Nhóm', memberCount: 3 })} />, {
+    renderPage(header(conv({ type: 'GROUP', title: 'Nhóm', memberCount: 3 })), {
       path: '/chats/:id',
       at: `/chats/${CONV}`,
     });
@@ -367,13 +338,13 @@ describe('Nút gọi trong ChatHeader (§3.3, §6.2)', () => {
     expect(screen.queryByRole('button', { name: /Gọi video cho/ })).toBeNull();
   });
 
-  it('TC-CALL-MEDIA-009 TC-CALL-MEDIA-008 TC-CALL-SIG-013 thiếu HTTPS / WebRTC / bị chặn → nút aria-disabled + tooltip lý do, bấm không gọi', () => {
+  it('TC-CALL-MEDIA-009 TC-CALL-MEDIA-008 TC-CALL-SIG-013 thiếu HTTPS / WebRTC → nút aria-disabled + tooltip lý do, bấm không gọi', () => {
     for (const [setup, tip] of [
       [() => (support.value = { ok: false, reason: 'INSECURE_CONTEXT' }), 'Cần kết nối HTTPS để gọi điện'],
       [() => (support.value = { ok: false, reason: 'UNSUPPORTED' }), 'Trình duyệt không hỗ trợ gọi điện'],
     ] as const) {
       setup();
-      const { unmount } = renderPage(<ChatHeader conversation={conv()} />, {
+      const { unmount } = renderPage(header(conv()), {
         path: '/chats/:id',
         at: `/chats/${CONV}`,
       });
@@ -383,68 +354,54 @@ describe('Nút gọi trong ChatHeader (§3.3, §6.2)', () => {
       fireEvent.click(btn);
       unmount();
     }
-    support.value = { ok: true };
-    renderPage(<ChatHeader conversation={conv({ canMessage: false })} />, { path: '/chats/:id', at: `/chats/${CONV}` });
-    expect(screen.getByRole('button', { name: 'Gọi video cho Bob' })).toHaveAttribute(
-      'title',
-      'Không thể gọi cho người này',
-    );
     expect(actions.startCall).not.toHaveBeenCalled();
   });
 });
 
-describe('CallHistoryList (§3.2)', () => {
-  it('trống → "Chưa có cuộc gọi nào"; dòng: loại cuộc gọi, thời lượng hoặc nhãn kết cục, nút "Gọi lại cho {tên}"', async () => {
-    const page = (items: CallPage['items']): CallPage => ({ items, nextCursor: null });
+describe('CallHistoryList', () => {
+  it('trống → "Chưa có cuộc gọi nào"; dòng từ GET /calls: loại, thời lượng hoặc nhãn kết cục, nút "Gọi lại cho {tên}"', async () => {
+    let calls: unknown[] = [];
     const fetchMock = vi.fn((input: unknown) =>
-      Promise.resolve(urlOf(input).startsWith('/api/v1/calls') ? jsonResponse(200, page([])) : jsonResponse(404, {})),
+      Promise.resolve(urlOf(input) === '/api/v1/calls' ? okResponse(calls) : okResponse([])),
     );
     vi.stubGlobal('fetch', fetchMock);
     const { unmount } = renderPage(<CallHistoryList />, { path: '/chats' });
     expect(await screen.findByText('Chưa có cuộc gọi nào')).toBeInTheDocument();
     unmount();
-    const peer = { ...BOB, username: 'bob' };
-    const base = {
-      conversationId: CONV,
-      peer,
-      createdAt: '2026-10-27T09:00:00.000Z',
-      connectedAt: null,
-      endedAt: null,
-    };
-    fetchMock.mockImplementation(() =>
-      Promise.resolve(
-        jsonResponse(
-          200,
-          page([
-            {
-              ...base,
-              id: 'a'.repeat(24),
-              callType: 'VIDEO',
-              direction: 'OUTGOING',
-              status: 'ENDED',
-              endReason: 'HANGUP',
-              durationSec: 192,
-            },
-            {
-              ...base,
-              id: 'b'.repeat(24),
-              callType: 'VOICE',
-              direction: 'INCOMING',
-              status: 'MISSED',
-              endReason: 'TIMEOUT',
-              durationSec: null,
-            },
-          ]),
-        ),
-      ),
-    );
+    const me = rawUserPublic({ ...BOB_USER, id: ME, username: 'alice', displayName: 'Alice' });
+    const bob = rawUserPublic(BOB_USER);
+    calls = [
+      {
+        _id: 'a'.repeat(24),
+        conversationId: CONV,
+        callerId: me,
+        receiverId: bob,
+        type: 'VIDEO',
+        status: 'COMPLETED',
+        startedAt: '2026-10-27T09:00:00.000Z',
+        answeredAt: '2026-10-27T09:00:05.000Z',
+        endedAt: '2026-10-27T09:03:17.000Z',
+        duration: 192,
+        createdAt: '2026-10-27T09:00:00.000Z',
+      },
+      {
+        _id: 'b'.repeat(24),
+        conversationId: CONV,
+        callerId: bob,
+        receiverId: me,
+        type: 'AUDIO',
+        status: 'MISSED',
+        startedAt: '2026-10-27T08:00:00.000Z',
+        createdAt: '2026-10-27T08:00:00.000Z',
+      },
+    ];
     renderPage(<CallHistoryList />, { path: '/chats' });
     expect(await screen.findByText('03:12')).toBeInTheDocument();
     expect(screen.getByText('Nhỡ')).toBeInTheDocument();
     expect(screen.getByText('Cuộc gọi video')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Gọi lại cho Bob' })).toHaveLength(2);
     fireEvent.click(screen.getAllByRole('button', { name: 'Gọi lại cho Bob' })[1] as HTMLElement);
-    expect(actions.startCall).toHaveBeenCalledWith({ conversationId: CONV, callType: 'VOICE', peer: BOB });
+    expect(actions.startCall).toHaveBeenCalledWith({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
   });
 });
 
@@ -477,7 +434,7 @@ describe('chi tiết InCallScreen (§3.7)', () => {
 
   it('"Chọn loa" chỉ khi trình duyệt hỗ trợ setSinkId; chọn thiết bị → setSpeaker; RemoteAudio áp sinkId', async () => {
     useCallStore.getState().patch({
-      call: active({ status: 'CONNECTED', callType: 'VOICE' }),
+      call: active({ status: 'CONNECTED', callType: 'AUDIO' }),
       localPhase: 'IN_CALL',
       audioOutputs: [{ deviceId: 'spk', label: 'Loa ngoài' }],
     });
@@ -533,7 +490,7 @@ describe('chi tiết InCallScreen (§3.7)', () => {
     expect(screen.getByTestId('call-controls')).toHaveAttribute('data-hidden', 'false');
   });
 
-  it('wake lock: VIDEO + CONNECTED → request("screen"); tab ẩn hoặc kết thúc → release; VOICE không xin', async () => {
+  it('wake lock: VIDEO + CONNECTED → request("screen"); tab ẩn hoặc kết thúc → release; AUDIO không xin', async () => {
     const release = vi.fn(() => Promise.resolve());
     const request = vi.fn(() => Promise.resolve({ release }));
     Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true });
@@ -560,7 +517,7 @@ describe('chi tiết InCallScreen (§3.7)', () => {
         expect(release).toHaveBeenCalledTimes(2);
       });
       request.mockClear();
-      useCallStore.getState().patch({ call: active({ status: 'CONNECTED', callType: 'VOICE' }) });
+      useCallStore.getState().patch({ call: active({ status: 'CONNECTED', callType: 'AUDIO' }) });
       render(<CallOverlay />);
       await act(() => Promise.resolve());
       expect(request).not.toHaveBeenCalled();
@@ -596,28 +553,11 @@ describe('nút gọi bị khóa sau RATE_LIMITED (§4.3: disabled 60 s)', () => 
   it('callBlockedUntil > now → aria-disabled + tooltip "Bạn thao tác quá nhanh…"; hết 60 s → bấm được', () => {
     vi.useFakeTimers({ now: Date.parse('2026-10-27T10:00:00.000Z') });
     useCallStore.getState().patch({ callBlockedUntil: Date.now() + 60_000 });
-    const member = (userId: string, displayName: string, username: string) => ({
-      userId,
-      user: { ...BOB, id: userId, username, displayName },
-      role: 'MEMBER' as const,
-      joinedAt: '2026-10-01T00:00:00.000Z',
-      lastDeliveredMessageId: null,
-      lastReadMessageId: null,
+    const conv: Conversation = directConversation({ id: CONV });
+    renderPage(<ChatHeader conversation={conv} onToggleSearch={() => undefined} />, {
+      path: '/chats/:id',
+      at: `/chats/${CONV}`,
     });
-    const conv: Conversation = {
-      id: CONV,
-      type: 'DIRECT',
-      title: null,
-      createdBy: ME,
-      memberCount: 2,
-      members: [member(ME, 'Alice', 'alice'), member(BOB.id, 'Bob', 'bob')],
-      lastMessageAt: '2026-10-01T00:00:00.000Z',
-      blockedByMe: false,
-      canMessage: true,
-      createdAt: '2026-10-01T00:00:00.000Z',
-      updatedAt: '2026-10-01T00:00:00.000Z',
-    };
-    renderPage(<ChatHeader conversation={conv} />, { path: '/chats/:id', at: `/chats/${CONV}` });
     const btn = screen.getByRole('button', { name: 'Gọi thoại cho Bob' });
     expect(btn).toHaveAttribute('aria-disabled', 'true');
     expect(btn).toHaveAttribute('title', 'Bạn thao tác quá nhanh, vui lòng thử lại sau');
@@ -632,14 +572,14 @@ describe('nút gọi bị khóa sau RATE_LIMITED (§4.3: disabled 60 s)', () => 
   });
 });
 
-describe('cuộc gọi đến hết hạn theo ringExpiresAt (§3.5)', () => {
-  it('không nhận được call:state (mất mạng) → tự đóng sau ringExpiresAt + 2 s theo giờ server, toast "Cuộc gọi nhỡ từ Bob"', () => {
+describe('cuộc gọi đến hết hạn theo ringExpiresAt', () => {
+  it('không nhận được call:end (mất mạng) → tự đóng sau ringExpiresAt + 2 s, toast "Cuộc gọi nhỡ từ Bob"', () => {
     vi.useFakeTimers({ now: Date.parse('2026-10-27T10:00:00.000Z') });
     useCallStore.getState().patch({
       incoming: {
         callId: CALL,
         conversationId: CONV,
-        callType: 'VOICE',
+        callType: 'AUDIO',
         caller: BOB,
         ringExpiresAt: '2026-10-27T10:00:45.000Z',
       },

@@ -74,6 +74,16 @@ describe('ChatRoomPane', () => {
     expect(await screen.findByRole('heading', { name: t.chat.notMember })).toBeInTheDocument();
   });
 
+  it('429 RATE_LIMITED khi tải hội thoại → báo lỗi + "Thử lại" (không báo nhầm "không tìm thấy"); thử lại → vào phòng', async () => {
+    fetchMock.mockResolvedValueOnce(errorResponse(429, 'RATE_LIMITED'));
+    open(CONV);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Bạn thao tác quá nhanh');
+    expect(screen.queryByRole('heading', { name: t.chat.roomNotFound })).toBeNull();
+    fetchMock.mockImplementation(serveGroup);
+    fireEvent.click(screen.getByRole('button', { name: t.common.retry }));
+    expect(await screen.findByRole('heading', { name: 'Dự án' })).toBeInTheDocument();
+  });
+
   it('nhóm: header tên + "{n} thành viên"; vào room bằng conversation:join khi đã kết nối', async () => {
     fetchMock.mockImplementation(serveGroup);
     open(CONV);

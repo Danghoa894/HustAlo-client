@@ -5,10 +5,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Chứng chỉ mkcert nằm ở monorepo HustAlo (D-24, development_guide.md §2.6).
-const serverDir = process.env.HUSTALO_SERVER_DIR ?? fileURLToPath(new URL('../HustAlo', import.meta.url));
-const certFile = join(serverDir, 'infra', 'certs', 'localhost+lan.pem');
-const keyFile = join(serverDir, 'infra', 'certs', 'localhost+lan-key.pem');
+// Chứng chỉ mkcert cho HTTPS dev (gọi điện từ điện thoại trong LAN cần secure context). Mặc định <client>/certs,
+// đổi bằng HUSTALO_CERT_DIR.
+const certDir = process.env.HUSTALO_CERT_DIR ?? fileURLToPath(new URL('./certs', import.meta.url));
+const certFile = join(certDir, 'localhost+lan.pem');
+const keyFile = join(certDir, 'localhost+lan-key.pem');
 
 // hustalo-server (PORT mặc định 5000, src/config/env.ts). Đổi bằng biến môi trường HUSTALO_API_TARGET khi chạy server
 // ở cổng/máy khác.
@@ -20,7 +21,7 @@ export default defineConfig(({ command, mode }) => {
   const https = command === 'serve' && env.VITE_HTTPS === '1';
   if (https && (!existsSync(certFile) || !existsSync(keyFile))) {
     throw new Error(
-      'VITE_HTTPS=1 nhưng thiếu chứng chỉ trong <HUSTALO_SERVER_DIR>/infra/certs. Chạy trong HustAlo: mkcert -install && npm run certs',
+      `VITE_HTTPS=1 nhưng thiếu ${certFile} / ${keyFile}. Tạo bằng: mkcert -install && mkcert -cert-file ${certFile} -key-file ${keyFile} localhost <IP LAN>`,
     );
   }
 

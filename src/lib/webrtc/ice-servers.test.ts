@@ -1,18 +1,27 @@
-// Unit: ice-servers.ts — cache GET /calls/ice-servers tới expiresAt - TURN_REFRESH_BEFORE_S (kiến trúc §9.5,
-// EC-CALL-NET-005); lấy mới trước mỗi ICE restart khi credential sắp hết hạn.
+// Unit: ice-servers.ts — cache GET /calls/turn-credentials tới expiresAt - TURN_REFRESH_BEFORE_S; lấy mới trước mỗi
+// ICE restart khi credential sắp hết hạn.
 import type { IceServersResponse } from '../api/contract';
 import { describe, expect, it, vi } from 'vitest';
-import { createIceServersCache } from './ice-servers';
+import { createIceServersCache, toIceServers } from './ice-servers';
 
 const T0 = Date.parse('2026-10-27T10:00:00.000Z');
 const res = (expiresAt: string, user = 'u'): IceServersResponse => ({
   iceServers: [{ urls: ['turn:x:3478'], username: user, credential: 'c' }],
   iceTransportPolicy: 'all',
   expiresAt,
-  source: 'FALLBACK',
 });
 
-describe('ice-servers cache (FR-CALL-007)', () => {
+describe('ice-servers cache', () => {
+  it('toIceServers: { urls, username, credential, expiresAt } của server → RTCConfiguration.iceServers', () => {
+    expect(
+      toIceServers({ urls: ['turn:localhost:3478'], username: '1700:u', credential: 'c', expiresAt: 'x' }),
+    ).toEqual({
+      iceServers: [{ urls: ['turn:localhost:3478'], username: '1700:u', credential: 'c' }],
+      iceTransportPolicy: 'all',
+      expiresAt: 'x',
+    });
+  });
+
   it('TC-CALL-NET-005 còn ≥ 5 phút → dùng cache; còn < 5 phút → lấy credential mới', async () => {
     let now = T0;
     const fetch = vi

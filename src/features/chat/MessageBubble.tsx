@@ -85,9 +85,7 @@ export function MessageBubble({
   return (
     <div className={`group flex items-end gap-2 px-4 ${first ? 'mt-2' : 'mt-0.5'} ${mine ? 'flex-row-reverse' : ''}`}>
       {!mine ? (
-        <span className="w-8 shrink-0">
-          {last ? <Avatar name={name} src={m.sender.avatarUrl} size={32} /> : null}
-        </span>
+        <span className="w-8 shrink-0">{last ? <Avatar name={name} src={m.sender.avatarUrl} size={32} /> : null}</span>
       ) : null}
       <div
         role="article"

@@ -146,11 +146,7 @@ export function Composer({
               {messageSnippet(replyingTo)}
             </span>
           </span>
-          <IconButton
-            label={vi.chat.cancelReply}
-            icon={<X size={16} aria-hidden="true" />}
-            onClick={onCancelReply}
-          />
+          <IconButton label={vi.chat.cancelReply} icon={<X size={16} aria-hidden="true" />} onClick={onCancelReply} />
         </div>
       ) : null}
       <div className="flex items-end gap-2">

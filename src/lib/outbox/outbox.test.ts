@@ -1,18 +1,19 @@
-import { CLIENT_OUTBOX_MAX, OUTBOX_MAX_AGE_MS, type AckResponse, type ErrorCode } from '../api/contract';
+import { CLIENT_OUTBOX_MAX, OUTBOX_MAX_AGE_MS, type ErrorCode } from '../api/contract';
+import { message } from '../../test/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AckTimeoutError } from '../socket/emit';
 import { memoryStorage, type OutboxItem } from './outbox.db';
-import { Outbox, backoffDelay } from './outbox';
+import { Outbox, backoffDelay, type SendAck } from './outbox';
 
 const CONV_A = '6720a1b2c3d4e5f6012345aa';
 const CONV_B = '6720a1b2c3d4e5f6012345bb';
-type Ack = AckResponse<{ message: { id: string }; duplicate: boolean }>;
+type Ack = SendAck;
+/** ACK message:send: tin vừa tạo (chat-runtime đã map). */
 const ok = (item: OutboxItem): Ack => ({
   ok: true,
-  requestId: 'r',
-  data: { message: { id: `m-${item.clientMessageId}` }, duplicate: false },
+  data: message(`m-${item.clientMessageId}`, { clientMessageId: item.clientMessageId }),
 });
-const fail = (code: ErrorCode): Ack => ({ ok: false, requestId: 'r', error: { code, message: 'x' } });
+const fail = (code: ErrorCode): Ack => ({ ok: false, error: { code, message: 'x' } });
 
 function setup(opts: { online?: boolean; send?: (item: OutboxItem) => Promise<Ack> } = {}) {
   const sent: OutboxItem[] = [];
@@ -25,7 +26,7 @@ function setup(opts: { online?: boolean; send?: (item: OutboxItem) => Promise<Ac
   const box = new Outbox({
     userId: 'u1',
     storage: memoryStorage(),
-    send: send as never,
+    send,
     isOnline: () => online,
     onSent: (item) => delivered.push(item.content),
   });

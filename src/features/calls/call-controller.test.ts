@@ -1,23 +1,22 @@
-// Unit: call-controller (useCallController) — điều phối PeerSession ↔ socket ↔ call.store (kiến trúc §7(e)–(g), §8.6;
-// ui_ux_spec.md §3.5–3.7, §4.3–4.4). Socket, emit, media, PeerSession đều giả.
-import { CALL_MAX_ICE_RESTARTS, EVENTS, type CallState, type IceServersResponse } from '../../lib/api/contract';
+// Unit: call-controller — điều phối PeerSession ↔ socket ↔ call.store theo giao thức cuộc gọi của hustalo-server
+// (call:invite/accept/reject/busy/end có ACK; call:offer/answer/ice gửi thẳng tới targetUserId; server hẹn giờ 30 s
+// rồi phát call:end { status: 'MISSED' }). Socket, emit, media, PeerSession đều giả.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
+import { CALL_MAX_ICE_RESTARTS, CALL_RING_TIMEOUT_MS, EVENTS, type IceServersResponse } from '../../lib/api/contract';
 import { MediaError, type MediaRequest } from '../../lib/webrtc/media';
 import type { PeerSessionDeps } from '../../lib/webrtc/peer-session';
 import { useCallStore } from '../../stores/call.store';
 import { FakeSocket } from '../../test/fake-socket';
-import { createCallController, type CallControllerDeps, type PeerLike } from './call-controller';
+import { createCallController, endedNotice, type CallControllerDeps, type PeerLike } from './call-controller';
 
 const CALL = '6720d1b2c3d4e5f601234701';
 const CONV = '6720b1b2c3d4e5f601234501';
-const ME = '6720a1b2c3d4e5f601234561';
 const BOB = { id: '6720a1b2c3d4e5f601234562', displayName: 'Bob', avatarUrl: null };
 const ICE: IceServersResponse = {
-  iceServers: [{ urls: ['stun:x'] }],
+  iceServers: [{ urls: ['turn:localhost:3478'], username: 'u', credential: 'c' }],
   iceTransportPolicy: 'all',
   expiresAt: '2099-01-01T00:00:00.000Z',
-  source: 'FALLBACK',
 };
 type Ack = { ok: boolean; data?: unknown; error?: { code: string; message: string } };
 
@@ -36,33 +35,15 @@ const mkStream = (...tracks: ReturnType<typeof mkTrack>[]) =>
     getVideoTracks: () => tracks.filter((x) => x.kind === 'video'),
   }) as unknown as MediaStream;
 
-function state(over: Partial<CallState> = {}): CallState & { eventId: string; occurredAt: string } {
-  return {
-    eventId: crypto.randomUUID(),
-    occurredAt: new Date().toISOString(),
-    callId: CALL,
-    conversationId: CONV,
-    status: 'RINGING',
-    endReason: null,
-    callType: 'VOICE',
-    callerId: ME,
-    calleeId: BOB.id,
-    acceptedDeviceId: null,
-    acceptedTabId: null,
-    connectedAt: null,
-    endedAt: null,
-    version: 2,
-    ...over,
-  };
-}
-
 let socket: FakeSocket;
 let emit: ReturnType<typeof vi.fn<(event: string, payload: unknown) => Promise<Ack>>>;
+let send: ReturnType<typeof vi.fn<(event: string, payload: unknown) => void>>;
 let peers: (PeerLike & { deps: PeerSessionDeps })[];
 let deps: CallControllerDeps;
 let navigate: ReturnType<typeof vi.fn>;
 let closeOverlay: ReturnType<typeof vi.fn>;
 let toast: ReturnType<typeof vi.fn>;
+let finished: ReturnType<typeof vi.fn>;
 let devChange: (() => void) | null;
 let devices: MediaDeviceInfo[];
 
@@ -72,19 +53,28 @@ const okMedia = (s = mkStream(mkTrack('audio'))) =>
     cancel: vi.fn(),
   }));
 
+/** ACK call:invite thành công: server trả CallLog vừa tạo. */
+const inviteOk = () =>
+  emit.mockImplementation((ev) =>
+    Promise.resolve(ev === EVENTS.CALL_INVITE ? { ok: true, data: { _id: CALL, status: 'RINGING' } } : { ok: true }),
+  );
+
 function setup(over: Partial<CallControllerDeps> = {}) {
   socket = new FakeSocket();
   socket.connected = true;
-  emit = vi.fn<(event: string, payload: unknown) => Promise<Ack>>(() => Promise.resolve({ ok: true, data: {} }));
+  emit = vi.fn<(event: string, payload: unknown) => Promise<Ack>>(() => Promise.resolve({ ok: true }));
+  send = vi.fn<(event: string, payload: unknown) => void>();
   peers = [];
   navigate = vi.fn();
   closeOverlay = vi.fn();
   toast = vi.fn();
+  finished = vi.fn();
   devChange = null;
   devices = [{ deviceId: 'audio-1', kind: 'audioinput', label: 'Micro tích hợp', groupId: '' } as MediaDeviceInfo];
   deps = {
     socket: socket as unknown as CallControllerDeps['socket'],
     emit,
+    send,
     requestMedia: okMedia(),
     ice: { get: vi.fn(() => Promise.resolve(ICE)), forRestart: vi.fn(() => Promise.resolve(ICE)) },
     createPeer: (d) => {
@@ -92,17 +82,14 @@ function setup(over: Partial<CallControllerDeps> = {}) {
         deps: d,
         addLocalStream: vi.fn(),
         createOffer: vi.fn((o?: { iceRestart?: boolean }) =>
-          Promise.resolve({
-            revision: peers.length && o?.iceRestart ? 2 : 1,
-            sdp: o?.iceRestart ? 'offer-r' : 'offer',
-          }),
+          Promise.resolve({ revision: o?.iceRestart ? 2 : 1, sdp: o?.iceRestart ? 'offer-r' : 'offer' }),
         ),
         handleOffer: vi.fn((rev: number) => Promise.resolve({ revision: rev, sdp: 'answer' })),
         handleAnswer: vi.fn(() => Promise.resolve(true)),
         addRemoteCandidate: vi.fn(() => Promise.resolve()),
         updateIceServers: vi.fn(),
         setMicEnabled: vi.fn(),
-        setCamEnabled: vi.fn(),
+        setCamEnabled: vi.fn(() => Promise.resolve()),
         replaceAudioTrack: vi.fn(() => Promise.resolve()),
         replaceVideoTrack: vi.fn(() => Promise.resolve()),
         statsSnapshot: vi.fn((): Promise<RTCStats[]> =>
@@ -114,6 +101,7 @@ function setup(over: Partial<CallControllerDeps> = {}) {
       return p;
     },
     getUserMedia: vi.fn(() => Promise.resolve(mkStream(mkTrack('audio')))),
+    resolveUser: vi.fn(() => Promise.resolve({ ...BOB })),
     devices: {
       enumerate: () => Promise.resolve(devices),
       onChange: (fn) => {
@@ -126,6 +114,7 @@ function setup(over: Partial<CallControllerDeps> = {}) {
     navigate,
     closeOverlay,
     toast,
+    onCallFinished: finished,
     ...over,
   };
   const c = createCallController(deps);
@@ -133,7 +122,8 @@ function setup(over: Partial<CallControllerDeps> = {}) {
   return c;
 }
 
-const sent = (event: string) => emit.mock.calls.filter((x) => x[0] === event).map((x) => x[1]);
+const acked = (event: string) => emit.mock.calls.filter((x) => x[0] === event).map((x) => x[1]);
+const sent = (event: string) => send.mock.calls.filter((x) => x[0] === event).map((x) => x[1]);
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => {
@@ -144,54 +134,44 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('gọi đi (ui_ux_spec.md §3.6, kiến trúc §7(e))', () => {
-  it('chuẩn bị media → call:invite → INITIATED mở /call/:id → call:ringing RINGING → call:accepted tạo PeerSession caller và gửi offer revision 1', async () => {
+describe('gọi đi', () => {
+  it('media → call:invite {receiverId, type, conversationId} → RINGING, /call/:id → call:accept → PeerSession caller, call:offer', async () => {
     const c = setup();
-    emit.mockImplementation((ev) =>
-      Promise.resolve(
-        ev === EVENTS.CALL_INVITE
-          ? { ok: true, data: { callId: CALL, status: 'INITIATED', merged: false, callType: 'VOICE' } }
-          : { ok: true, data: {} },
-      ),
-    );
-    const p = c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
+    inviteOk();
+    const p = c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
     expect(useCallStore.getState().localPhase).toBe('PREPARING_MEDIA');
     await p;
-    expect(sent(EVENTS.CALL_INVITE)).toEqual([{ conversationId: CONV, callType: 'VOICE' }]);
-    expect(useCallStore.getState().call).toMatchObject({ callId: CALL, status: 'INITIATED', role: 'caller' });
+    expect(acked(EVENTS.CALL_INVITE)).toEqual([{ receiverId: BOB.id, type: 'AUDIO', conversationId: CONV }]);
+    expect(useCallStore.getState().call).toMatchObject({ callId: CALL, status: 'RINGING', role: 'caller' });
     expect(navigate).toHaveBeenCalledWith(`/call/${CALL}`);
-    socket.emit(EVENTS.CALL_RINGING, {
-      eventId: 'e1',
-      occurredAt: '',
-      callId: CALL,
-      ringExpiresAt: '2099-01-01T00:00:45.000Z',
-    });
-    expect(useCallStore.getState().call?.status).toBe('RINGING');
-    socket.emit(EVENTS.CALL_ACCEPTED, {
-      eventId: 'e2',
-      occurredAt: '',
-      callId: CALL,
-      acceptedDeviceId: 'd',
-      acceptedTabId: 't',
-    });
+    socket.emit(EVENTS.CALL_ACCEPT, { callId: CALL, receiverId: BOB.id });
     await flush();
     expect(peers).toHaveLength(1);
     expect(peers[0]?.deps.role).toBe('caller');
+    expect(peers[0]?.deps.config.iceServers).toEqual(ICE.iceServers);
     expect(peers[0]?.addLocalStream).toHaveBeenCalledWith(expect.anything(), { wantVideo: false });
-    expect(sent(EVENTS.CALL_OFFER)).toEqual([{ callId: CALL, revision: 1, sdp: 'offer' }]);
+    expect(sent(EVENTS.CALL_OFFER)).toEqual([
+      { targetUserId: BOB.id, callId: CALL, sdp: { type: 'offer', sdp: 'offer', revision: 1 } },
+    ]);
   });
 
-  it('TC-AC-078 TC-CALL-MEDIA-001 không có micro → không gửi call:invite, hiện lỗi "Không tìm thấy micro…"', async () => {
+  it('gọi lại từ lịch sử không có conversationId → invite không kèm conversationId', async () => {
+    const c = setup();
+    inviteOk();
+    await c.startCall({ conversationId: null, callType: 'VIDEO', peer: BOB });
+    expect(acked(EVENTS.CALL_INVITE)).toEqual([{ receiverId: BOB.id, type: 'VIDEO' }]);
+  });
+
+  it('không có micro → không gửi call:invite, hiện lỗi "Không tìm thấy micro…"', async () => {
     const c = setup({
       requestMedia: vi.fn(() => ({ promise: Promise.reject(new MediaError('MIC_NOT_FOUND')), cancel: vi.fn() })),
     });
-    await c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
-    expect(sent(EVENTS.CALL_INVITE)).toHaveLength(0);
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    expect(acked(EVENTS.CALL_INVITE)).toHaveLength(0);
     expect(useCallStore.getState().mediaError).toBe('MIC_NOT_FOUND');
-    expect(t.calls.media.MIC_NOT_FOUND).toBe('Không tìm thấy micro. Hãy kết nối micro và thử lại.');
   });
 
-  it('TC-CALL-MEDIA-004 PREPARING_MEDIA quá 3 s → "Đang chờ cấp quyền…"; "Hủy" luôn bấm được, không gửi invite; stream đến muộn bị hủy', async () => {
+  it('chờ quyền quá 3 s → "Đang chờ cấp quyền…"; "Hủy" → hủy xin media, không gửi invite', async () => {
     const cancel = vi.fn();
     const c = setup({ requestMedia: vi.fn(() => ({ promise: new Promise<never>(() => undefined), cancel })) });
     void c.startCall({ conversationId: CONV, callType: 'VIDEO', peer: BOB });
@@ -201,10 +181,10 @@ describe('gọi đi (ui_ux_spec.md §3.6, kiến trúc §7(e))', () => {
     expect(cancel).toHaveBeenCalled();
     expect(closeOverlay).toHaveBeenCalled();
     expect(useCallStore.getState().call).toBeNull();
-    expect(sent(EVENTS.CALL_INVITE)).toHaveLength(0);
+    expect(acked(EVENTS.CALL_INVITE)).toHaveLength(0);
   });
 
-  it('TC-CALL-MEDIA-002 VIDEO thiếu camera → toast "Không tìm thấy camera, tiếp tục với âm thanh", vẫn gọi VIDEO', async () => {
+  it('VIDEO thiếu camera → toast cảnh báo, vẫn gọi VIDEO', async () => {
     const c = setup({
       requestMedia: vi.fn(() => ({
         promise: Promise.resolve({
@@ -215,386 +195,349 @@ describe('gọi đi (ui_ux_spec.md §3.6, kiến trúc §7(e))', () => {
         cancel: vi.fn(),
       })),
     });
-    emit.mockResolvedValue({ ok: true, data: { callId: CALL, status: 'INITIATED', merged: false, callType: 'VIDEO' } });
+    inviteOk();
     await c.startCall({ conversationId: CONV, callType: 'VIDEO', peer: BOB });
-    expect(toast).toHaveBeenCalledWith('warning', 'Không tìm thấy camera, tiếp tục với âm thanh');
-    expect(sent(EVENTS.CALL_INVITE)).toEqual([{ conversationId: CONV, callType: 'VIDEO' }]);
+    expect(toast).toHaveBeenCalledWith('warning', t.calls.media.CAMERA_NOT_FOUND);
+    expect(acked(EVENTS.CALL_INVITE)).toEqual([{ receiverId: BOB.id, type: 'VIDEO', conversationId: CONV }]);
     expect(useCallStore.getState().hasLocalVideo).toBe(false);
   });
 
-  it('ACK lỗi call:invite → CallEndedNotice theo bảng §3.6; stop media', async () => {
+  it('ACK lỗi call:invite → thông báo kết thúc theo mã; dừng media', async () => {
     for (const [code, text] of [
-      ['CALL_BUSY', 'Người nhận đang bận'],
-      ['USER_BLOCKED', 'Không thể gọi cho người này'],
-      ['RATE_LIMITED', 'Bạn thao tác quá nhanh, vui lòng thử lại sau'],
-      ['SERVICE_UNAVAILABLE', 'Không thể thực hiện cuộc gọi lúc này'],
-      ['VALIDATION_ERROR', 'Cuộc gọi nhóm chưa được hỗ trợ'],
-      ['CALL_INVALID_STATE', 'Bạn đang trong một cuộc gọi khác'],
+      ['INVALID_TARGET', t.calls.inviteError.INVALID_TARGET],
+      ['RATE_LIMITED', t.calls.inviteError.RATE_LIMITED],
+      ['SOCKET_ERROR', t.calls.inviteError.SOCKET_ERROR],
+      ['MA_LA', t.calls.inviteError.SERVICE_UNAVAILABLE],
     ] as const) {
       useCallStore.getState().reset();
       const a = mkTrack('audio');
       const c = setup({ requestMedia: okMedia(mkStream(a)) });
       emit.mockResolvedValue({ ok: false, error: { code, message: '' } });
-      await c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
+      await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
       expect(useCallStore.getState().ended?.text, code).toBe(text);
       expect(a.stop, code).toHaveBeenCalled();
       c.stop();
     }
   });
 
-  it('TC-CALL-SIG-003 glare: ACK merged=true → chuyển thẳng "Đang kết nối…" với vai trò callee, chờ offer (không tự tạo offer)', async () => {
+  it('call:reject → "Đã từ chối"; call:busy → "Người nhận đang bận"; cả hai dừng media', async () => {
+    for (const [ev, text] of [
+      [EVENTS.CALL_REJECT, t.calls.ended.REJECTED],
+      [EVENTS.CALL_BUSY, t.calls.ended.BUSY],
+    ] as const) {
+      useCallStore.getState().reset();
+      const a = mkTrack('audio');
+      const c = setup({ requestMedia: okMedia(mkStream(a)) });
+      inviteOk();
+      await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+      socket.emit(ev, { callId: CALL, receiverId: BOB.id });
+      expect(useCallStore.getState().ended?.text, ev).toBe(text);
+      expect(a.stop, ev).toHaveBeenCalled();
+      c.stop();
+    }
+  });
+
+  it(`server hết ${CALL_RING_TIMEOUT_MS / 1000} s gửi call:end MISSED → "Không trả lời" + nút gọi lại`, async () => {
     const c = setup();
-    emit.mockResolvedValue({ ok: true, data: { callId: CALL, status: 'ACCEPTED', merged: true, callType: 'VIDEO' } });
-    await c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
-    expect(useCallStore.getState().call).toMatchObject({ role: 'callee', status: 'ACCEPTED', callType: 'VIDEO' });
-    expect(peers[0]?.deps.role).toBe('callee');
-    expect(sent(EVENTS.CALL_OFFER)).toHaveLength(0);
-    socket.emit(EVENTS.CALL_OFFER, { eventId: 'o', occurredAt: '', callId: CALL, revision: 1, sdp: 'remote-offer' });
+    inviteOk();
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    socket.emit(EVENTS.CALL_END, { callId: CALL, fromUserId: BOB.id, status: 'MISSED' });
+    expect(useCallStore.getState().ended).toEqual(endedNotice('MISSED', 'caller'));
+    expect(finished).toHaveBeenCalled();
+  });
+
+  it('dự phòng: không nhận call:end của server → tự kết thúc MISSED sau thời gian đổ chuông', async () => {
+    const c = setup();
+    inviteOk();
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    await vi.advanceTimersByTimeAsync(CALL_RING_TIMEOUT_MS + 5000);
+    expect(acked(EVENTS.CALL_END)).toEqual([{ callId: CALL, targetUserId: BOB.id }]);
+    expect(useCallStore.getState().ended?.text).toBe(t.calls.ended.MISSED);
+  });
+
+  it('"Hủy" khi đang đổ chuông → call:end {callId, targetUserId}, đóng không thông báo', async () => {
+    const c = setup();
+    inviteOk();
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    c.hangup();
+    expect(acked(EVENTS.CALL_END)).toEqual([{ callId: CALL, targetUserId: BOB.id }]);
+    expect(useCallStore.getState().ended).toBeNull();
+    expect(useCallStore.getState().call).toBeNull();
+  });
+
+  it('"Hủy" trong lúc chờ ACK call:invite → khi ACK về gửi call:end cho cuộc gọi server vừa tạo', async () => {
+    const c = setup();
+    let resolveInvite: (a: Ack) => void = () => undefined;
+    emit.mockImplementation((ev) =>
+      ev === EVENTS.CALL_INVITE
+        ? new Promise<Ack>((r) => {
+            resolveInvite = r;
+          })
+        : Promise.resolve({ ok: true }),
+    );
+    const p = c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
     await flush();
-    expect(sent(EVENTS.CALL_ANSWER)).toEqual([{ callId: CALL, revision: 1, sdp: 'answer' }]);
+    expect(useCallStore.getState().localPhase).toBe('IN_CALL'); // "Đang gọi…"
+    c.hangup();
+    resolveInvite({ ok: true, data: { _id: CALL, status: 'RINGING' } });
+    await p;
+    expect(acked(EVENTS.CALL_END)).toEqual([{ callId: CALL, targetUserId: BOB.id }]);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('ACK RATE_LIMITED → khóa nút gọi 60 s; gọi lại trong lúc khóa không xin media', async () => {
+    const requestMedia = okMedia();
+    const c = setup({ requestMedia });
+    emit.mockResolvedValue({ ok: false, error: { code: 'RATE_LIMITED', message: '' } });
+    const t0 = Date.now();
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    expect(useCallStore.getState().callBlockedUntil).toBe(t0 + 60_000);
+    await vi.advanceTimersByTimeAsync(3000);
+    requestMedia.mockClear();
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    expect(requestMedia).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    expect(requestMedia).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('gọi đến (ui_ux_spec.md §3.5)', () => {
-  const incoming = {
-    eventId: 'i1',
-    occurredAt: '',
-    callId: CALL,
-    conversationId: CONV,
-    callType: 'VIDEO',
-    caller: { ...BOB, username: 'bob' },
-    ringExpiresAt: '2099-01-01T00:00:45.000Z',
-  };
+describe('gọi đến', () => {
+  const invite = { callId: CALL, callerId: BOB.id, type: 'VIDEO', conversationId: CONV };
 
-  it('call:incoming → ACK { ok: true } ngay và hiện màn hình; Trả lời → media → call:accept → /call/:id, PeerSession callee', async () => {
+  it('call:invite → màn hình gọi đến (tên lấy từ GET /users/:id); Trả lời → call:accept {callId, callerId} → PeerSession callee', async () => {
     const c = setup();
-    const ack = vi.fn();
-    socket.emit(EVENTS.CALL_INCOMING, incoming, ack);
-    expect(ack).toHaveBeenCalledWith({ ok: true });
+    socket.emit(EVENTS.CALL_INVITE, invite);
     expect(useCallStore.getState().incoming).toMatchObject({ callId: CALL, callType: 'VIDEO' });
-    emit.mockResolvedValue({ ok: true, data: { callId: CALL, status: 'ACCEPTED' } });
+    expect(useCallStore.getState().incoming?.caller.displayName).toBe(t.calls.unknownCaller);
+    await flush();
+    expect(deps.resolveUser).toHaveBeenCalledWith(BOB.id);
+    expect(useCallStore.getState().incoming?.caller.displayName).toBe('Bob');
     await c.answer({ audioOnly: false });
-    expect(sent(EVENTS.CALL_ACCEPT)).toEqual([{ callId: CALL }]);
+    expect(acked(EVENTS.CALL_ACCEPT)).toEqual([{ callId: CALL, callerId: BOB.id }]);
     expect(navigate).toHaveBeenCalledWith(`/call/${CALL}`);
     expect(useCallStore.getState().incoming).toBeNull();
     expect(peers[0]?.deps.role).toBe('callee');
+    expect(sent(EVENTS.CALL_OFFER)).toHaveLength(0); // callee chờ offer của caller
+  });
+
+  it('offer của caller → call:answer gửi lại đúng người gọi', async () => {
+    const c = setup();
+    socket.emit(EVENTS.CALL_INVITE, invite);
+    await c.answer({ audioOnly: false });
+    socket.emit(EVENTS.CALL_OFFER, {
+      callId: CALL,
+      fromUserId: BOB.id,
+      sdp: { type: 'offer', sdp: 'remote-offer', revision: 1 },
+    });
+    await flush();
+    expect(peers[0]?.handleOffer).toHaveBeenCalledWith(1, 'remote-offer');
+    expect(sent(EVENTS.CALL_ANSWER)).toEqual([
+      { targetUserId: BOB.id, callId: CALL, sdp: { type: 'answer', sdp: 'answer', revision: 1 } },
+    ]);
+  });
+
+  it('offer + ICE của caller đến trước khi callee có PeerSession (chờ ACK accept / TURN) → vẫn trả call:answer', async () => {
+    const c = setup();
+    let resolveIce: (v: IceServersResponse) => void = () => undefined;
+    vi.mocked(deps.ice.get).mockImplementationOnce(
+      () =>
+        new Promise<IceServersResponse>((r) => {
+          resolveIce = r;
+        }),
+    );
+    socket.emit(EVENTS.CALL_INVITE, invite);
+    const cand = {
+      candidate: 'candidate:1 1 udp 1 10.0.0.2 5000 typ host',
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+      usernameFragment: null,
+    };
+    // Caller nhận call:accept và gửi offer ngay — trước khi ACK của callee về.
+    emit.mockImplementation((ev) => {
+      if (ev === EVENTS.CALL_ACCEPT) {
+        socket.emit(EVENTS.CALL_OFFER, {
+          callId: CALL,
+          fromUserId: BOB.id,
+          sdp: { type: 'offer', sdp: 'early', revision: 1 },
+        });
+      }
+      return Promise.resolve({ ok: true });
+    });
+    const answering = c.answer({ audioOnly: false });
+    await flush();
+    socket.emit(EVENTS.CALL_ICE, { callId: CALL, fromUserId: BOB.id, candidate: { ...cand, revision: 1 } });
+    expect(peers).toHaveLength(0); // vẫn đang chờ TURN credentials
+    resolveIce(ICE);
+    await answering;
+    await flush();
+    expect(peers[0]?.handleOffer).toHaveBeenCalledWith(1, 'early');
+    expect(peers[0]?.addRemoteCandidate).toHaveBeenCalledWith(1, cand);
+    expect(sent(EVENTS.CALL_ANSWER)).toEqual([
+      { targetUserId: BOB.id, callId: CALL, sdp: { type: 'answer', sdp: 'answer', revision: 1 } },
+    ]);
   });
 
   it('"Trả lời bằng âm thanh" → requestMedia audioOnly', async () => {
     const requestMedia = okMedia();
     const c = setup({ requestMedia });
-    socket.emit(EVENTS.CALL_INCOMING, incoming, vi.fn());
-    emit.mockResolvedValue({ ok: true, data: { callId: CALL, status: 'ACCEPTED' } });
+    socket.emit(EVENTS.CALL_INVITE, invite);
     await c.answer({ audioOnly: true });
     expect(requestMedia).toHaveBeenCalledWith('VIDEO', { audioOnly: true });
   });
 
-  it('TC-AC-080 TC-CALL-MEDIA-003 callee bị từ chối quyền → gửi call:end MEDIA_FAILURE, hiện hướng dẫn cấp quyền, không accept', async () => {
+  it('bị từ chối quyền media khi trả lời → call:reject, hiện hướng dẫn cấp quyền, không accept', async () => {
     const c = setup({
       requestMedia: vi.fn(() => ({ promise: Promise.reject(new MediaError('PERMISSION_DENIED')), cancel: vi.fn() })),
     });
-    socket.emit(EVENTS.CALL_INCOMING, incoming, vi.fn());
+    socket.emit(EVENTS.CALL_INVITE, invite);
     await c.answer({ audioOnly: false });
-    expect(sent(EVENTS.CALL_ACCEPT)).toHaveLength(0);
-    expect(sent(EVENTS.CALL_END)).toEqual([{ callId: CALL, reason: 'MEDIA_FAILURE' }]);
+    expect(acked(EVENTS.CALL_ACCEPT)).toHaveLength(0);
+    expect(acked(EVENTS.CALL_REJECT)).toEqual([{ callId: CALL, callerId: BOB.id }]);
     expect(useCallStore.getState().mediaError).toBe('PERMISSION_DENIED');
   });
 
-  it('TC-CALL-SIG-016 trả lời ở thiết bị khác: call:answered-elsewhere hoặc ACK CALL_ALREADY_ANSWERED → đóng + toast', async () => {
-    const c = setup();
-    socket.emit(EVENTS.CALL_INCOMING, incoming, vi.fn());
-    socket.emit(EVENTS.CALL_ANSWERED_ELSEWHERE, {
-      eventId: 'x',
-      occurredAt: '',
-      callId: CALL,
-      reason: 'ANSWERED_ELSEWHERE',
-    });
-    expect(useCallStore.getState().incoming).toBeNull();
-    expect(toast).toHaveBeenCalledWith('call', 'Đã trả lời trên thiết bị khác');
-    toast.mockClear();
-    socket.emit(EVENTS.CALL_INCOMING, { ...incoming, eventId: 'i2' }, vi.fn());
+  it('ACK lỗi call:accept (CALL_NOT_FOUND — đã hết giờ) → đóng, toast, dừng media', async () => {
     const a = mkTrack('audio');
-    c.stop();
-    const c2 = setup({ requestMedia: okMedia(mkStream(a)) });
-    socket.emit(EVENTS.CALL_INCOMING, { ...incoming, eventId: 'i3' }, vi.fn());
-    emit.mockResolvedValue({ ok: false, error: { code: 'CALL_ALREADY_ANSWERED', message: '' } });
-    await c2.answer({ audioOnly: false });
-    expect(toast).toHaveBeenCalledWith('call', 'Đã trả lời trên thiết bị khác');
+    const c = setup({ requestMedia: okMedia(mkStream(a)) });
+    socket.emit(EVENTS.CALL_INVITE, invite);
+    emit.mockResolvedValue({ ok: false, error: { code: 'CALL_NOT_FOUND', message: '' } });
+    await c.answer({ audioOnly: false });
+    expect(useCallStore.getState().incoming).toBeNull();
+    expect(useCallStore.getState().call).toBeNull();
+    expect(toast).toHaveBeenCalledWith('call', t.calls.ended.HANGUP);
     expect(a.stop).toHaveBeenCalled();
   });
 
-  it('TC-CALL-SIG-006 accept quá muộn (CALL_TIMEOUT / CALL_INVALID_STATE) → đóng, toast "Cuộc gọi đã kết thúc", stop track', async () => {
-    for (const code of ['CALL_TIMEOUT', 'CALL_INVALID_STATE']) {
-      useCallStore.getState().reset();
-      const a = mkTrack('audio');
-      const c = setup({ requestMedia: okMedia(mkStream(a)) });
-      socket.emit(EVENTS.CALL_INCOMING, incoming, vi.fn());
-      emit.mockResolvedValue({ ok: false, error: { code, message: '' } });
-      await c.answer({ audioOnly: false });
-      expect(toast, code).toHaveBeenCalledWith('call', 'Cuộc gọi đã kết thúc');
-      expect(a.stop).toHaveBeenCalled();
-      expect(useCallStore.getState().incoming).toBeNull();
-      c.stop();
-    }
-  });
-
-  it('Từ chối: CALL_INVALID_STATE (đã hủy/nhỡ trong lúc bấm) → vẫn đóng, không toast (spec 68ff6c4)', async () => {
+  it('Từ chối → call:reject {callId, callerId}, đóng màn hình', async () => {
     const c = setup();
-    socket.emit(EVENTS.CALL_INCOMING, incoming, vi.fn());
-    emit.mockResolvedValue({ ok: false, error: { code: 'CALL_INVALID_STATE', message: '' } });
+    socket.emit(EVENTS.CALL_INVITE, invite);
     await c.reject();
-    expect(sent(EVENTS.CALL_REJECT)).toEqual([{ callId: CALL }]);
+    expect(acked(EVENTS.CALL_REJECT)).toEqual([{ callId: CALL, callerId: BOB.id }]);
     expect(useCallStore.getState().incoming).toBeNull();
-    expect(toast).not.toHaveBeenCalled();
   });
 
-  it('call:state MISSED / CANCELLED của cuộc gọi đến → đóng + toast "Cuộc gọi nhỡ từ Bob"', () => {
+  it('call:end trong lúc đổ chuông (người gọi hủy / hết giờ) → đóng + toast "Cuộc gọi nhỡ từ Bob"', async () => {
     setup();
-    socket.emit(EVENTS.CALL_INCOMING, incoming, vi.fn());
-    socket.emit(
-      EVENTS.CALL_STATE,
-      state({ status: 'MISSED', endReason: 'TIMEOUT', callerId: BOB.id, calleeId: ME, version: 3 }),
-    );
+    socket.emit(EVENTS.CALL_INVITE, invite);
+    await flush();
+    socket.emit(EVENTS.CALL_END, { callId: CALL, fromUserId: BOB.id, status: 'MISSED' });
     expect(useCallStore.getState().incoming).toBeNull();
-    expect(toast).toHaveBeenCalledWith('call', 'Cuộc gọi nhỡ từ Bob');
+    expect(toast).toHaveBeenCalledWith('call', t.calls.missedFrom('Bob'));
   });
 
-  it('call:busy → toast "{tên} vừa gọi cho bạn", không đụng cuộc gọi hiện tại', () => {
-    setup();
-    socket.emit(EVENTS.CALL_BUSY, {
-      eventId: 'b',
-      occurredAt: '',
-      callId: 'x',
-      caller: { ...BOB, username: 'bob' },
-      callType: 'VOICE',
-    });
-    expect(toast).toHaveBeenCalledWith('call', 'Bob vừa gọi cho bạn');
+  it('đang có cuộc gọi khác → tự trả call:busy cho người gọi mới', async () => {
+    const c = setup();
+    inviteOk();
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    const other = '6720d1b2c3d4e5f601234799';
+    socket.emit(EVENTS.CALL_INVITE, { callId: other, callerId: '6720a1b2c3d4e5f601234563', type: 'AUDIO' });
+    expect(acked(EVENTS.CALL_BUSY)).toEqual([{ callId: other, callerId: '6720a1b2c3d4e5f601234563' }]);
+    expect(useCallStore.getState().call?.callId).toBe(CALL);
   });
 });
 
-describe('trong cuộc gọi (kiến trúc §8.4, §8.6)', () => {
+describe('trong cuộc gọi', () => {
   async function connected(c: ReturnType<typeof setup>) {
-    emit.mockImplementation((ev) =>
-      Promise.resolve(
-        ev === EVENTS.CALL_INVITE
-          ? { ok: true, data: { callId: CALL, status: 'INITIATED', merged: false, callType: 'VOICE' } }
-          : { ok: true, data: {} },
-      ),
-    );
-    await c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
-    socket.emit(EVENTS.CALL_ACCEPTED, {
-      eventId: 'a',
-      occurredAt: '',
-      callId: CALL,
-      acceptedDeviceId: 'd',
-      acceptedTabId: 't',
-    });
+    inviteOk();
+    await c.startCall({ conversationId: CONV, callType: 'AUDIO', peer: BOB });
+    socket.emit(EVENTS.CALL_ACCEPT, { callId: CALL, receiverId: BOB.id });
     await flush();
-    socket.emit(EVENTS.CALL_STATE, state({ status: 'CONNECTED', version: 5, connectedAt: new Date().toISOString() }));
-    return peers[0] as PeerLike & { deps: PeerSessionDeps };
+    const peer = peers[0] as PeerLike & { deps: PeerSessionDeps };
+    peer.deps.onReport('connected');
+    return peer;
   }
 
-  it('call:state version cũ hơn bị bỏ; terminal → pc.close, CallEndedNotice §8.6 rồi đóng overlay sau thời gian quy định', async () => {
+  it('ICE connected → CONNECTED (đặt connectedAt); bên kia call:end → "Cuộc gọi đã kết thúc", đóng PeerSession', async () => {
     const c = setup();
     const peer = await connected(c);
-    socket.emit(EVENTS.CALL_STATE, state({ status: 'RECONNECTING', version: 4 }));
     expect(useCallStore.getState().call?.status).toBe('CONNECTED');
-    socket.emit(EVENTS.CALL_STATE, state({ status: 'ENDED', endReason: 'NETWORK_FAILURE', version: 7 }));
+    expect(useCallStore.getState().call?.connectedAt).not.toBeNull();
+    socket.emit(EVENTS.CALL_END, { callId: CALL, fromUserId: BOB.id });
     expect(peer.close).toHaveBeenCalled();
-    expect(useCallStore.getState().ended).toEqual({
-      text: 'Cuộc gọi bị gián đoạn do mất kết nối',
-      retry: true,
-      closeAfterMs: 4000,
-    });
-    await vi.advanceTimersByTimeAsync(4000);
+    expect(useCallStore.getState().ended?.text).toBe(t.calls.ended.HANGUP);
+    await vi.advanceTimersByTimeAsync(endedNotice('HANGUP', 'caller')?.closeAfterMs ?? 0);
     expect(closeOverlay).toHaveBeenCalled();
-    expect(useCallStore.getState().call).toBeNull();
   });
 
-  it('stats() (window.__hustaloCallStats) → [] khi chưa có PeerSession; có cuộc gọi → statsSnapshot của PeerSession', async () => {
-    const c = setup();
-    await expect(c.stats()).resolves.toEqual([]);
-    const peer = await connected(c);
-    await expect(c.stats()).resolves.toEqual([{ id: 'cp', type: 'candidate-pair', timestamp: 1 }]);
-    expect(peer.statsSnapshot).toHaveBeenCalled();
-  });
-
-  it('ánh xạ chuỗi kết thúc §8.6 theo status/endReason/vai trò', async () => {
-    const cases: [Partial<CallState>, string, number][] = [
-      [{ status: 'ENDED', endReason: 'HANGUP' }, 'Cuộc gọi đã kết thúc', 2000],
-      [{ status: 'FAILED', endReason: 'MEDIA_FAILURE' }, 'Cuộc gọi kết thúc do lỗi thiết bị âm thanh/hình ảnh', 4000],
-      [{ status: 'ENDED', endReason: 'PEER_DISCONNECTED' }, 'Người kia đã mất kết nối', 4000],
-      [{ status: 'FAILED', endReason: 'SERVER_RESTART' }, 'Cuộc gọi đã kết thúc do sự cố máy chủ', 4000],
-      [{ status: 'ENDED', endReason: 'LOGOUT' }, 'Cuộc gọi đã kết thúc', 2000],
-      [{ status: 'REJECTED', endReason: 'REJECTED' }, 'Người nhận đã từ chối cuộc gọi', 3000],
-      [{ status: 'MISSED', endReason: 'TIMEOUT' }, 'Không có người trả lời', 4000],
-    ];
-    for (const [s, text, ms] of cases) {
-      useCallStore.getState().reset();
-      const c = setup();
-      await connected(c);
-      socket.emit(EVENTS.CALL_STATE, state({ ...s, version: 9 }));
-      expect(useCallStore.getState().ended, String(s.endReason)).toMatchObject({ text, closeAfterMs: ms });
-      c.stop();
-    }
-  });
-
-  it('offer/answer/candidate từ bên kia → PeerSession; local candidate/report → call:ice-candidate / call:state', async () => {
+  it('candidate cục bộ → call:ice {targetUserId, callId, candidate+revision}; candidate rỗng (kết thúc gom) bỏ qua', async () => {
     const c = setup();
     const peer = await connected(c);
-    socket.emit(EVENTS.CALL_ANSWER, { eventId: 'x', occurredAt: '', callId: CALL, revision: 1, sdp: 'ans' });
-    socket.emit(EVENTS.CALL_ICE_CANDIDATE, {
-      eventId: 'y',
-      occurredAt: '',
-      callId: CALL,
-      revision: 1,
-      candidate: { candidate: 'c', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: null },
-    });
-    await flush();
-    expect(peer.handleAnswer).toHaveBeenCalledWith(1, 'ans');
-    expect(peer.addRemoteCandidate).toHaveBeenCalledWith(1, expect.objectContaining({ candidate: 'c' }));
-    peer.deps.onLocalCandidate(1, { candidate: 'mine', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: null });
-    peer.deps.onReport('connected');
-    expect(sent(EVENTS.CALL_ICE_CANDIDATE)).toEqual([
-      {
-        callId: CALL,
-        revision: 1,
-        candidate: { candidate: 'mine', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: null },
-      },
+    const cand = {
+      candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host',
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+      usernameFragment: null,
+    };
+    peer.deps.onLocalCandidate(1, cand);
+    peer.deps.onLocalCandidate(1, { ...cand, candidate: '' });
+    expect(sent(EVENTS.CALL_ICE)).toEqual([
+      { targetUserId: BOB.id, callId: CALL, candidate: { ...cand, revision: 1 } },
     ]);
-    expect(sent(EVENTS.CALL_STATE)).toContainEqual({ callId: CALL, connectionState: 'connected' });
-    // event của cuộc gọi khác bị bỏ (EC-CALL-SIG-010)
-    socket.emit(EVENTS.CALL_ANSWER, { eventId: 'z', occurredAt: '', callId: 'other', revision: 1, sdp: 'x' });
+    socket.emit(EVENTS.CALL_ICE, { callId: CALL, fromUserId: BOB.id, candidate: { ...cand, revision: 1 } });
+    await flush();
+    expect(peer.addRemoteCandidate).toHaveBeenCalledWith(1, cand);
+  });
+
+  it('answer của callee → handleAnswer; event của cuộc gọi khác bị bỏ', async () => {
+    const c = setup();
+    const peer = await connected(c);
+    socket.emit(EVENTS.CALL_ANSWER, {
+      callId: CALL,
+      fromUserId: BOB.id,
+      sdp: { type: 'answer', sdp: 'a', revision: 1 },
+    });
+    socket.emit(EVENTS.CALL_ANSWER, {
+      callId: 'khac',
+      fromUserId: BOB.id,
+      sdp: { type: 'answer', sdp: 'x', revision: 1 },
+    });
     await flush();
     expect(peer.handleAnswer).toHaveBeenCalledTimes(1);
+    expect(peer.handleAnswer).toHaveBeenCalledWith(1, 'a');
   });
 
-  it(`TC-CALL-NET-005 TC-CALL-NET-010 cần ICE restart: credential mới → setConfiguration → call:ice-restart → offer iceRestart; quá ${CALL_MAX_ICE_RESTARTS} lần → call:end NETWORK_FAILURE`, async () => {
+  it(`caller cần ICE restart: credential mới → updateIceServers → offer iceRestart; quá ${CALL_MAX_ICE_RESTARTS} lần → NETWORK_FAILURE`, async () => {
     const c = setup();
     const peer = await connected(c);
+    peer.deps.onReport('disconnected');
+    expect(useCallStore.getState().call?.status).toBe('RECONNECTING');
+    for (let i = 0; i < CALL_MAX_ICE_RESTARTS; i += 1) {
+      peer.deps.onNeedIceRestart();
+      await flush();
+    }
+    expect(peer.updateIceServers).toHaveBeenCalledTimes(CALL_MAX_ICE_RESTARTS);
+    expect(sent(EVENTS.CALL_OFFER).slice(1)).toEqual(
+      Array(CALL_MAX_ICE_RESTARTS).fill({
+        targetUserId: BOB.id,
+        callId: CALL,
+        sdp: { type: 'offer', sdp: 'offer-r', revision: 2 },
+      }),
+    );
     peer.deps.onNeedIceRestart();
     await flush();
-    expect(deps.ice.forRestart).toHaveBeenCalled();
-    expect(peer.updateIceServers).toHaveBeenCalledWith({ iceServers: ICE.iceServers, iceTransportPolicy: 'all' });
-    expect(sent(EVENTS.CALL_ICE_RESTART)).toEqual([{ callId: CALL, attempt: 1 }]);
-    expect(peer.createOffer).toHaveBeenLastCalledWith({ iceRestart: true });
-    peer.deps.onNeedIceRestart();
-    await flush();
-    expect(sent(EVENTS.CALL_ICE_RESTART)).toHaveLength(2);
-    peer.deps.onNeedIceRestart();
-    await flush();
-    expect(sent(EVENTS.CALL_ICE_RESTART)).toHaveLength(2);
-    expect(sent(EVENTS.CALL_END)).toEqual([{ callId: CALL, reason: 'NETWORK_FAILURE' }]);
+    expect(acked(EVENTS.CALL_END)).toEqual([{ callId: CALL, targetUserId: BOB.id }]);
+    expect(useCallStore.getState().ended?.text).toBe(t.calls.ended.NETWORK_FAILURE);
   });
 
-  it('callee cần restart → chỉ gửi call:ice-restart (caller là bên tạo offer, D-04); caller nhận call:ice-restart → tạo offer iceRestart', async () => {
+  it('callee cần ICE restart → không tự tạo offer (chờ offer của caller)', async () => {
     const c = setup();
-    const peer = await connected(c);
-    socket.emit(EVENTS.CALL_ICE_RESTART, { eventId: 'r', occurredAt: '', callId: CALL, attempt: 1 });
+    socket.emit(EVENTS.CALL_INVITE, { callId: CALL, callerId: BOB.id, type: 'AUDIO' });
+    await c.answer({ audioOnly: false });
+    peers[0]?.deps.onNeedIceRestart();
     await flush();
-    expect(peer.createOffer).toHaveBeenLastCalledWith({ iceRestart: true });
-    expect(sent(EVENTS.CALL_OFFER).at(-1)).toMatchObject({ callId: CALL, sdp: 'offer-r' });
+    expect(peers[0]?.updateIceServers).toHaveBeenCalled();
+    expect(sent(EVENTS.CALL_OFFER)).toHaveLength(0);
   });
 
-  describe('mất mạng giữa cuộc gọi (TC-AC-081, FR-CALL-006)', () => {
-    let online = true;
-    let onOnline: (() => void) | null = null;
-    const withNetwork = () =>
-      setup({
-        network: {
-          isOnline: () => online,
-          onOnline: (fn) => {
-            onOnline = fn;
-            return () => {
-              onOnline = null;
-            };
-          },
-        },
-      });
-    beforeEach(() => {
-      online = true;
-      onOnline = null;
-    });
-
-    it('đang offline → hoãn ICE restart (không tốn lượt); có mạng lại → call:ice-restart attempt 1 + offer iceRestart', async () => {
-      const c = withNetwork();
-      const peer = await connected(c);
-      online = false;
-      peer.deps.onNeedIceRestart();
-      await flush();
-      expect(sent(EVENTS.CALL_ICE_RESTART)).toEqual([]);
-      online = true;
-      onOnline?.();
-      await flush();
-      expect(sent(EVENTS.CALL_ICE_RESTART)).toEqual([{ callId: CALL, attempt: 1 }]);
-      expect(peer.createOffer).toHaveBeenLastCalledWith({ iceRestart: true });
-    });
-
-    it('call:ice-restart không có ACK (socket đứt) → giữ lượt; socket nối lại → gửi lại attempt 1', async () => {
-      const c = withNetwork();
-      const peer = await connected(c);
-      emit.mockImplementationOnce(() => Promise.reject(new Error('ack timeout')));
-      peer.deps.onNeedIceRestart();
-      await flush();
-      expect(sent(EVENTS.CALL_ICE_RESTART)).toEqual([{ callId: CALL, attempt: 1 }]);
-      socket.emit('connect');
-      await flush();
-      expect(sent(EVENTS.CALL_ICE_RESTART)).toEqual([
-        { callId: CALL, attempt: 1 },
-        { callId: CALL, attempt: 1 },
-      ]);
-      expect(peer.createOffer).toHaveBeenLastCalledWith({ iceRestart: true });
-    });
-
-    it('caller: bên kia đã đăng ký lượt này (CALL_INVALID_STATE, relay mất khi mình offline) → caller vẫn tạo offer, mỗi lượt một lần', async () => {
-      const c = withNetwork();
-      const peer = await connected(c);
-      const offersBefore = sent(EVENTS.CALL_OFFER).length;
-      emit.mockImplementationOnce(() =>
-        Promise.resolve({ ok: false, error: { code: 'CALL_INVALID_STATE', message: 'x' } }),
-      );
-      peer.deps.onNeedIceRestart();
-      await flush();
-      expect(sent(EVENTS.CALL_OFFER)).toHaveLength(offersBefore + 1);
-      // relay tới muộn cho cùng lượt → không tạo offer thứ hai
-      socket.emit(EVENTS.CALL_ICE_RESTART, { eventId: 'late', occurredAt: '', callId: CALL, attempt: 1 });
-      await flush();
-      expect(sent(EVENTS.CALL_OFFER)).toHaveLength(offersBefore + 1);
-    });
-
-    it('TC-CALL-MEDIA-011 PeerSession báo video bên kia stall → S.call.remoteVideoStalled; kết thúc cuộc gọi → reset', async () => {
-      const c = withNetwork();
-      const peer = await connected(c);
-      peer.deps.onRemoteVideoStalled?.(true);
-      expect(useCallStore.getState().remoteVideoStalled).toBe(true);
-      peer.deps.onRemoteVideoStalled?.(false);
-      expect(useCallStore.getState().remoteVideoStalled).toBe(false);
-      peer.deps.onRemoteVideoStalled?.(true);
-      socket.emit(EVENTS.CALL_STATE, state({ status: 'ENDED', endReason: 'HANGUP', version: 99 }));
-      await flush();
-      expect(useCallStore.getState().remoteVideoStalled).toBe(false);
-    });
-
-    it('mất ICE cục bộ → localIceLost (UI "Đang kết nối lại…" không chờ server); connected → tắt', async () => {
-      const c = withNetwork();
-      const peer = await connected(c);
-      peer.deps.onReport('disconnected');
-      expect(useCallStore.getState().localIceLost).toBe(true);
-      peer.deps.onReport('connected');
-      expect(useCallStore.getState().localIceLost).toBe(false);
-    });
-  });
-
-  it('socket reconnect khi đang gọi → gửi call:state để server hủy deadline PEER (§7(f))', async () => {
+  it('stats() → [] khi chưa có PeerSession; có cuộc gọi → statsSnapshot của PeerSession', async () => {
     const c = setup();
-    const peer = await connected(c);
-    peer.deps.onReport('connected');
-    emit.mockClear();
-    socket.emit('connect');
-    expect(sent(EVENTS.CALL_STATE)).toEqual([{ callId: CALL, connectionState: 'connected' }]);
+    await expect(c.stats()).resolves.toEqual([]);
+    await connected(c);
+    await expect(c.stats()).resolves.toEqual([{ id: 'cp', type: 'candidate-pair', timestamp: 1 }]);
   });
 
-  it('TC-CALL-MEDIA-006 devicechange làm mất micro đang dùng → lấy micro mặc định, replaceTrack, toast "Đã chuyển sang {thiết bị}"', async () => {
+  it('devicechange làm mất micro đang dùng → lấy micro mặc định, replaceTrack, toast', async () => {
     const c = setup();
     const peer = await connected(c);
     devices = [{ deviceId: 'builtin', kind: 'audioinput', label: 'Micro tích hợp', groupId: '' } as MediaDeviceInfo];
@@ -604,19 +547,20 @@ describe('trong cuộc gọi (kiến trúc §8.4, §8.6)', () => {
     devChange?.();
     await flush();
     expect(peer.replaceAudioTrack).toHaveBeenCalledWith(fresh);
-    expect(toast).toHaveBeenCalledWith('success', 'Đã chuyển sang Micro tích hợp');
+    expect(toast).toHaveBeenCalledWith('success', t.calls.deviceSwitched('Micro tích hợp'));
   });
 
-  it('TC-CALL-MEDIA-007 audio không lấy lại được (onFatalMedia) → call:end MEDIA_FAILURE; video mất → tắt camera', async () => {
+  it('audio không lấy lại được (onFatalMedia) → call:end; video mất → tắt camera', async () => {
     const c = setup();
     const peer = await connected(c);
     peer.deps.onVideoLost();
     expect(useCallStore.getState()).toMatchObject({ camEnabled: false, hasLocalVideo: false });
     peer.deps.onFatalMedia('audio');
-    expect(sent(EVENTS.CALL_END)).toEqual([{ callId: CALL, reason: 'MEDIA_FAILURE' }]);
+    expect(acked(EVENTS.CALL_END)).toEqual([{ callId: CALL, targetUserId: BOB.id }]);
+    expect(useCallStore.getState().ended?.text).toBe(t.calls.ended.MEDIA_FAILURE);
   });
 
-  it('bật/tắt micro, camera; networkQuality poor → store', async () => {
+  it('bật/tắt micro; networkQuality poor → store', async () => {
     const c = setup();
     const peer = await connected(c);
     c.toggleMic();
@@ -626,48 +570,18 @@ describe('trong cuộc gọi (kiến trúc §8.4, §8.6)', () => {
     expect(useCallStore.getState().networkQuality).toBe('poor');
   });
 
-  it('Kết thúc: CONNECTED → call:end HANGUP; đang đổ chuông → call:cancel', async () => {
+  it('Kết thúc khi CONNECTED → call:end {callId, targetUserId}, thông báo "Cuộc gọi đã kết thúc"', async () => {
     const c = setup();
     await connected(c);
     c.hangup();
-    expect(sent(EVENTS.CALL_END)).toEqual([{ callId: CALL, reason: 'HANGUP' }]);
-    c.stop();
-    useCallStore.getState().reset();
-    const c2 = setup();
-    emit.mockResolvedValue({ ok: true, data: { callId: CALL, status: 'INITIATED', merged: false, callType: 'VOICE' } });
-    await c2.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
-    c2.hangup();
-    expect(sent(EVENTS.CALL_CANCEL)).toEqual([{ callId: CALL }]);
+    expect(acked(EVENTS.CALL_END)).toEqual([{ callId: CALL, targetUserId: BOB.id }]);
+    expect(useCallStore.getState().ended?.text).toBe(t.calls.ended.HANGUP);
+    expect(finished).toHaveBeenCalled();
   });
 });
 
-describe('chi tiết trong cuộc gọi (ui_ux_spec.md §3.7, §4.3; PRD FR-CALL-001/002)', () => {
-  const inviteOk = () =>
-    emit.mockImplementation((ev) =>
-      Promise.resolve(
-        ev === EVENTS.CALL_INVITE
-          ? { ok: true, data: { callId: CALL, status: 'INITIATED', merged: false, callType: 'VIDEO' } }
-          : { ok: true, data: {} },
-      ),
-    );
-
-  it('ACK RATE_LIMITED → khóa nút gọi 60 s (callBlockedUntil); gọi lại trong lúc khóa không xin media', async () => {
-    const requestMedia = okMedia();
-    const c = setup({ requestMedia });
-    emit.mockResolvedValue({ ok: false, error: { code: 'RATE_LIMITED', message: '' } });
-    const t0 = Date.now();
-    await c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
-    expect(useCallStore.getState().callBlockedUntil).toBe(t0 + 60_000);
-    await vi.advanceTimersByTimeAsync(3000); // CallEndedNotice tự đóng
-    requestMedia.mockClear();
-    await c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
-    expect(requestMedia).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(60_000);
-    await c.startCall({ conversationId: CONV, callType: 'VOICE', peer: BOB });
-    expect(requestMedia).toHaveBeenCalledTimes(1);
-  });
-
-  it('sau khi có media: đếm camera và loa (enumerateDevices) cho nút "Đổi camera" / "Chọn loa"', async () => {
+describe('thiết bị', () => {
+  it('sau khi có media: đếm camera và loa cho nút "Đổi camera" / "Chọn loa"', async () => {
     const c = setup();
     devices = [
       { deviceId: 'a1', kind: 'audioinput', label: 'Micro', groupId: '' },
@@ -682,7 +596,7 @@ describe('chi tiết trong cuộc gọi (ui_ux_spec.md §3.7, §4.3; PRD FR-CALL
     expect(useCallStore.getState().audioOutputs).toEqual([{ deviceId: 'spk', label: 'Loa ngoài' }]);
   });
 
-  it('"Đổi camera": xin camera facingMode còn lại, replaceTrack video, cập nhật facingMode (mirror chỉ camera trước)', async () => {
+  it('"Đổi camera": xin camera facingMode còn lại, replaceTrack video, cập nhật facingMode', async () => {
     const c = setup({
       requestMedia: vi.fn(() => ({
         promise: Promise.resolve({ stream: mkStream(mkTrack('audio'), mkTrack('video')), video: true, warning: null }),
@@ -691,13 +605,7 @@ describe('chi tiết trong cuộc gọi (ui_ux_spec.md §3.7, §4.3; PRD FR-CALL
     });
     inviteOk();
     await c.startCall({ conversationId: CONV, callType: 'VIDEO', peer: BOB });
-    socket.emit(EVENTS.CALL_ACCEPTED, {
-      eventId: 'a',
-      occurredAt: '',
-      callId: CALL,
-      acceptedDeviceId: 'd',
-      acceptedTabId: 't',
-    });
+    socket.emit(EVENTS.CALL_ACCEPT, { callId: CALL, receiverId: BOB.id });
     await flush();
     const back = mkTrack('video');
     vi.mocked(deps.getUserMedia).mockResolvedValueOnce(mkStream(back));

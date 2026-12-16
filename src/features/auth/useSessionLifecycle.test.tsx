@@ -1,5 +1,5 @@
 import { ACCESS_TOKEN_REFRESH_SKEW_S } from '../../lib/api/contract';
-import { act, render, screen } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../stores/auth.store';
@@ -33,7 +33,6 @@ function mount(path = '/chats') {
   );
 }
 
-const where = () => screen.getByTestId('where').textContent;
 /** Đăng nhập với JWT giả hạn ttlMs; trả token (khác nhau mỗi lần vì `sub` khác). */
 const login = (sub = 'a', ttlMs = 15 * 60_000): string => {
   const token = fakeJwt(ttlMs, sub);

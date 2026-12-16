@@ -7,6 +7,11 @@ import { vi } from '../../i18n/vi';
 import { OnlineDot } from '../presence/OnlineDot';
 import { useStartDirect } from '../conversations/useStartDirect';
 import { useFriendActions, useFriendRequests, useFriends } from './friends.api';
+import type { Friendship, UserPublic } from '../../lib/api/contract';
+
+/** Bỏ bản ghi không có thông tin người còn lại (user đã bị xóa). */
+const withOther = (items: Friendship[]) =>
+  items.filter((f): f is Friendship & { other: UserPublic } => f.other !== null);
 
 export function FriendsPanel() {
   const friends = useFriends();
@@ -37,8 +42,8 @@ export function FriendsPanel() {
       </div>
     );
   }
-  const incoming = requests.data.filter((f) => f.other);
-  const list = friends.data.filter((f) => f.other);
+  const incoming = withOther(requests.data);
+  const list = withOther(friends.data);
   return (
     <div>
       {incoming.length > 0 ? (
@@ -48,7 +53,7 @@ export function FriendsPanel() {
           </h2>
           <ul role="list">
             {incoming.map((f) => {
-              const u = f.other!;
+              const u = f.other;
               return (
                 <li key={f.id} className="flex items-center gap-3 px-4 py-2">
                   <Avatar name={u.displayName} src={u.avatarUrl} size={40} />
@@ -92,7 +97,7 @@ export function FriendsPanel() {
         ) : (
           <ul role="list">
             {list.map((f) => {
-              const u = f.other!;
+              const u = f.other;
               return (
                 <li key={f.id}>
                   <button

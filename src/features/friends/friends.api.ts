@@ -60,10 +60,8 @@ export function useFriendActions() {
   const pushToast = useUiStore((s) => s.pushToast);
   const setSent = (userId: string, id: string | null) => {
     queryClient.setQueryData<SentRequests>(friendKeys.sent, (prev = {}) => {
-      const next = { ...prev };
-      if (id) next[userId] = id;
-      else delete next[userId];
-      return next;
+      const { [userId]: _removed, ...rest } = prev;
+      return id ? { ...rest, [userId]: id } : rest;
     });
   };
   const onError = (err: unknown) => {

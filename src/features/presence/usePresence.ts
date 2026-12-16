@@ -4,7 +4,10 @@
 import type { PresenceEntry } from '../../lib/api/contract';
 import { usePresenceStore } from '../../stores/presence.store';
 
-export function usePresence(userId: string | undefined, fallbackLastSeenAt: string | null = null): PresenceEntry | null {
+export function usePresence(
+  userId: string | undefined,
+  fallbackLastSeenAt: string | null = null,
+): PresenceEntry | null {
   const entry = usePresenceStore((s) => (userId ? s.users[userId] : undefined));
   const ready = usePresenceStore((s) => s.ready);
   if (!userId || !ready) return null;

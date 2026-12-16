@@ -23,7 +23,8 @@ export const usePresenceStore = create<PresenceState>((set) => ({
       for (const [id, e] of Object.entries(s.users)) {
         if (!online.has(id)) users[id] = { ...e, status: 'OFFLINE' };
       }
-      for (const id of online) users[id] = { userId: id, status: 'ONLINE', lastSeenAt: s.users[id]?.lastSeenAt ?? null };
+      for (const id of online)
+        users[id] = { userId: id, status: 'ONLINE', lastSeenAt: s.users[id]?.lastSeenAt ?? null };
       return { users, ready: true };
     });
   },

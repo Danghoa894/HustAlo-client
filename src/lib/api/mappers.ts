@@ -4,7 +4,6 @@
 import type {
   CallLogStatus,
   CallRecord,
-  CallType,
   Conversation,
   Friendship,
   FriendshipStatus,
@@ -21,7 +20,8 @@ import type {
 type Raw = Record<string, unknown>;
 
 const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null;
-const str = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
+const str = (v: unknown): string =>
+  typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 /** id của một tham chiếu: chuỗi ObjectId hoặc document đã populate ({ _id } / { id }). */
@@ -197,7 +197,7 @@ export function toCallRecord(raw: unknown, meId: string): CallRecord {
   return {
     id: str(c._id ?? c.id),
     conversationId: c.conversationId ? refId(c.conversationId) : null,
-    callType: (c.type === 'VIDEO' ? 'VIDEO' : 'AUDIO') as CallType,
+    callType: c.type === 'VIDEO' ? 'VIDEO' : 'AUDIO',
     direction: outgoing ? 'OUTGOING' : 'INCOMING',
     peer,
     status: CALL_STATUSES.includes(c.status as CallLogStatus) ? (c.status as CallLogStatus) : 'FAILED',

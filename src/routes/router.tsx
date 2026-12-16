@@ -2,7 +2,7 @@
 // RootLayout bọc mọi route: useSessionLifecycle (socket + refresh + session:*) và SessionModal cần router để điều hướng.
 // M5: useCallController + CallOverlay / IncomingCallScreen trong RootLayout (lớp phủ đọc S.call trên mọi route);
 // /call/:callId giữ URL cuộc gọi và vẽ trang nền theo state.backgroundLocation (ui_ux_spec.md §2) — xem AppRoutes.
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Navigate,
   createBrowserRouter,
@@ -112,13 +112,20 @@ const pageRoutes: RouteObject[] = [
   { path: '*', element: <NotFoundPage /> },
 ];
 
-/** /call/:callId: không có cuộc gọi khớp trong S.call → /chats + toast "Cuộc gọi đã kết thúc" (CallRouteGuard, §2). */
+/**
+ * /call/:callId mở khi không có cuộc gọi khớp trong S.call (link cũ, tải lại trang) → /chats + toast "Cuộc gọi đã kết
+ * thúc". Cuộc gọi đã hiện ở route này rồi mới kết thúc là đóng bình thường: controller tự quay lại trang trước
+ * (closeOverlay) sau thông báo kết thúc, nên chỉ vẽ trang nền, không báo lần nữa.
+ */
 function CallRouteGuard({ callId, children }: { callId: string | undefined; children: ReactNode }) {
   const active = useCallStore((s) => (callId !== undefined && s.call?.callId === callId) || s.ended !== null);
+  const [seen, setSeen] = useState(active);
+  if (active && !seen) setSeen(true);
+  const stale = !active && !seen;
   useEffect(() => {
-    if (!active) useUiStore.getState().pushToast('call', vi.calls.ended.HANGUP);
-  }, [active]);
-  if (!active) return <Navigate to="/chats" replace />;
+    if (stale) useUiStore.getState().pushToast('call', vi.calls.ended.HANGUP);
+  }, [stale]);
+  if (stale) return <Navigate to="/chats" replace />;
   return <>{children}</>;
 }
 

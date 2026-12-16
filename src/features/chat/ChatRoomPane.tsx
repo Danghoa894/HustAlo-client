@@ -1,5 +1,6 @@
 // client/src/features/chat/ChatRoomPane.tsx — khung phòng chat:
-// - id không khớp ^[a-f0-9]{24}$ hoặc 404 → RoomNotFound; 403 CONVERSATION_FORBIDDEN → "Bạn không còn là thành viên…".
+// - id không khớp ^[a-f0-9]{24}$ hoặc 404 → RoomNotFound; 403 CONVERSATION_FORBIDDEN → "Bạn không còn là thành viên…";
+//   lỗi khác (429, mạng, 5xx) → thông báo lỗi + "Thử lại" (không báo nhầm là không tồn tại).
 // - Q['conversation', id]; vào room bằng conversation:join khi socket đã kết nối (server đã tự cho vào mọi room lúc
 //   kết nối, join lại để chắc chắn với hội thoại vừa tạo), rời bằng conversation:leave.
 // - Bị xóa khỏi nhóm khi đang mở (conversation:member_removed với userId = mình) → modal → /chats.
@@ -12,9 +13,10 @@ import { Avatar } from '../../components/ui/Avatar';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { Spinner } from '../../components/ui/Spinner';
+import { errorMessage } from '../../i18n/errors';
 import { vi } from '../../i18n/vi';
 import { EVENTS, type Conversation, type Message } from '../../lib/api/contract';
-import { ApiError } from '../../lib/api/http';
+import { ApiError, NetworkError } from '../../lib/api/http';
 import { emitWithAck } from '../../lib/socket/emit';
 import { socket } from '../../lib/socket/socket';
 import { serverNow } from '../../lib/time/server-clock';
@@ -69,7 +71,12 @@ function Room({ id }: { id: string }) {
       void navigate('/chats', { replace: true });
     };
     return (
-      <Modal open title={vi.chat.removedFromGroup(removedFrom)} onClose={leave} footer={<Button onClick={leave}>{vi.common.close}</Button>}>
+      <Modal
+        open
+        title={vi.chat.removedFromGroup(removedFrom)}
+        onClose={leave}
+        footer={<Button onClick={leave}>{vi.common.close}</Button>}
+      >
         {null}
       </Modal>
     );
@@ -83,7 +90,27 @@ function Room({ id }: { id: string }) {
   }
   if (q.isError) {
     const err = q.error;
-    return <RoomNotFound notMember={err instanceof ApiError && err.code === 'CONVERSATION_FORBIDDEN'} />;
+    if (err instanceof ApiError && (err.status === 404 || err.status === 403 || err.status === 400)) {
+      return <RoomNotFound notMember={err.code === 'CONVERSATION_FORBIDDEN'} />;
+    }
+    return (
+      <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <p className="text-text-secondary">
+          {err instanceof NetworkError
+            ? vi.connection.offline
+            : errorMessage(err instanceof ApiError ? err.code : null)}
+        </p>
+        <Button
+          variant="secondary"
+          loading={q.isFetching}
+          onClick={() => {
+            void q.refetch();
+          }}
+        >
+          {vi.common.retry}
+        </Button>
+      </div>
+    );
   }
   return (
     <section aria-label={title} className="flex h-full flex-col">

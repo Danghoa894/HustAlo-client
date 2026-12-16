@@ -155,12 +155,17 @@ export const groupConversation = (over: Partial<Conversation> = {}): Conversatio
   ...over,
 });
 
+const peerOf = (c: Conversation): { peer?: UserPublic } => {
+  const peer = c.members.find((m) => m.userId !== ME_ID)?.user;
+  return peer ? { peer } : {};
+};
+
 export const summaryOf = (c: Conversation, over: Partial<ConversationSummary> = {}): ConversationSummary => ({
   id: c.id,
   type: c.type,
   title: c.title,
   avatarUrl: c.avatarUrl,
-  ...(c.type === 'DIRECT' ? { peer: c.members.find((m) => m.userId !== ME_ID)?.user } : {}),
+  ...(c.type === 'DIRECT' ? peerOf(c) : {}),
   members: c.members,
   memberCount: c.memberCount,
   lastMessage: null,

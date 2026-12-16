@@ -68,9 +68,7 @@ export function SearchResults({ query, onDone }: { query: string; onDone: () => 
   if (query.trim().length < USER_SEARCH_MIN_QUERY) return null;
 
   const needle = normalizeForSearch(query);
-  const convs = (list.data ?? []).filter((c) =>
-    normalizeForSearch(conversationName(c)).includes(needle),
-  );
+  const convs = (list.data ?? []).filter((c) => normalizeForSearch(conversationName(c)).includes(needle));
   const pending = !enabled || isFetching;
   if (convs.length === 0 && users.length === 0 && !pending) {
     return <p className="p-4 text-center text-sm text-text-secondary">{vi.conversations.noResults(q)}</p>;

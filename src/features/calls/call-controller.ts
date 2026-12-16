@@ -75,6 +75,14 @@ const RATE_LIMIT_BLOCK_MS = 60_000;
 type EndKind = 'HANGUP' | 'REJECTED' | 'MISSED' | 'BUSY' | 'NETWORK_FAILURE' | 'MEDIA_FAILURE' | 'CANCELLED';
 
 /** Thông báo kết thúc theo vai trò; null = đóng ngay không thông báo. */
+/** `_id` của CallLog trong ACK call:invite (chuỗi ObjectId). */
+function callIdOf(data: unknown): string {
+  if (typeof data !== 'object' || data === null) return '';
+  const { _id: raw, id } = data as { _id?: unknown; id?: unknown };
+  const value = raw ?? id;
+  return typeof value === 'string' ? value : '';
+}
+
 export function endedNotice(kind: EndKind, role: 'caller' | 'callee'): EndedNotice | null {
   const e = vi.calls.ended;
   switch (kind) {
@@ -110,6 +118,12 @@ export function createCallController(deps: CallControllerDeps) {
   let stream: MediaStream | null = null;
   let audioTrack: MediaStreamTrack | null = null;
   let peer: PeerLike | null = null;
+  /**
+   * Offer/ICE của caller đến trước khi callee có PeerSession: caller tạo offer ngay khi nhận call:accept, trong khi
+   * callee còn chờ ACK call:accept và GET /calls/turn-credentials. Giữ lại rồi xử lý ngay sau createSession.
+   */
+  let early: { callId: string; offer: CallSdpSignal | null; ice: (IceCandidateInit & { revision: number })[] } | null =
+    null;
   let connected = false;
   let iceAttempts = 0;
   let restartPending = false;
@@ -141,6 +155,7 @@ export function createCallController(deps: CallControllerDeps) {
     media = null;
     peer?.close();
     peer = null;
+    early = null;
     stopStream(stream);
     stream = null;
     audioTrack = null;
@@ -258,13 +273,17 @@ export function createCallController(deps: CallControllerDeps) {
 
   async function createSession(role: 'caller' | 'callee'): Promise<PeerLike | null> {
     const call = store().call;
-    if (!call?.callId || !stream) return null;
+    const local = stream;
+    if (!call?.callId || !local) return null;
     const id = call.callId;
     const target = call.peer.id;
-    const ice = await deps.ice.get().catch(
-      (): IceServersResponse => ({ iceServers: [], iceTransportPolicy: 'all', expiresAt: new Date(0).toISOString() }),
-    );
-    if (store().call?.callId !== id || !stream) return null;
+    const ice = await deps.ice.get().catch((): IceServersResponse => ({
+      iceServers: [],
+      iceTransportPolicy: 'all',
+      expiresAt: new Date(0).toISOString(),
+    }));
+    // Cuộc gọi đã kết thúc / đổi media trong lúc chờ credential TURN.
+    if (store().call?.callId !== id || stream !== local) return null;
     const session = deps.createPeer({
       role,
       config: { iceServers: ice.iceServers, iceTransportPolicy: ice.iceTransportPolicy },
@@ -307,7 +326,7 @@ export function createCallController(deps: CallControllerDeps) {
         return track;
       },
     });
-    session.addLocalStream(stream, { wantVideo: call.callType === 'VIDEO' });
+    session.addLocalStream(local, { wantVideo: call.callType === 'VIDEO' });
     peer = session;
     store().setStatus(id, 'CONNECTING');
     return session;
@@ -365,7 +384,9 @@ export function createCallController(deps: CallControllerDeps) {
       callType: p.type === 'VIDEO' ? ('VIDEO' as const) : ('AUDIO' as const),
       ringExpiresAt,
     };
-    store().patch({ incoming: { ...base, caller: { id: p.callerId, displayName: vi.calls.unknownCaller, avatarUrl: null } } });
+    store().patch({
+      incoming: { ...base, caller: { id: p.callerId, displayName: vi.calls.unknownCaller, avatarUrl: null } },
+    });
     void deps
       .resolveUser(p.callerId)
       .then((caller) => {
@@ -412,7 +433,30 @@ export function createCallController(deps: CallControllerDeps) {
     else finish(call.status === 'CONNECTED' || call.status === 'RECONNECTING' || peer ? 'HANGUP' : 'CANCELLED');
   };
 
+  /** Tín hiệu của cuộc gọi đang trả lời mà PeerSession chưa sẵn sàng → giữ lại (xem `early`). */
+  const holdEarly = (id: string): typeof early => {
+    if (peer) return null;
+    const answering = store().incoming?.callId === id || (isMine(id) && store().call?.role === 'callee');
+    if (!answering) return null;
+    if (early?.callId !== id) early = { callId: id, offer: null, ice: [] };
+    return early;
+  };
+
+  /** Sau createSession('callee'): xử lý offer rồi ICE đã đến sớm. */
+  function flushEarly() {
+    const pending = early;
+    early = null;
+    if (!pending || !peer || !isMine(pending.callId)) return;
+    if (pending.offer) onOffer(pending.offer);
+    for (const candidate of pending.ice) onIce({ callId: pending.callId, candidate });
+  }
+
   const onOffer = (p: CallSdpSignal) => {
+    const held = holdEarly(p.callId);
+    if (held) {
+      held.offer = p;
+      return;
+    }
     const call = store().call;
     if (!call || !isMine(p.callId) || !peer) return;
     const target = call.peer.id;
@@ -437,6 +481,11 @@ export function createCallController(deps: CallControllerDeps) {
   };
 
   const onIce = (p: { callId: string; candidate: IceCandidateInit & { revision: number } }) => {
+    const held = holdEarly(p.callId);
+    if (held) {
+      held.ice.push(p.candidate);
+      return;
+    }
     if (!isMine(p.callId) || !peer) return;
     const { revision, ...candidate } = p.candidate;
     void peer.addRemoteCandidate(revision, candidate).catch(() => undefined);
@@ -508,7 +557,8 @@ export function createCallController(deps: CallControllerDeps) {
         stopStream(acquired.stream);
         return;
       }
-      store().patch({ waitingPermission: false });
+      // Có media: chờ ACK call:invite → "Đang gọi…".
+      store().patch({ waitingPermission: false, localPhase: 'IN_CALL' });
       adoptStream(acquired);
 
       const res = await deps
@@ -518,15 +568,21 @@ export function createCallController(deps: CallControllerDeps) {
           ...(input.conversationId ? { conversationId: input.conversationId } : {}),
         })
         .catch((): Ack => ({ ok: false, error: { code: 'SERVICE_UNAVAILABLE', message: '' } }));
-      if (!store().call) return; // đã hủy trong lúc chờ ACK
+      if (!store().call) {
+        // Đã hủy trong lúc chờ ACK: server vẫn đã tạo cuộc gọi và đang đổ chuông bên kia → kết thúc nó.
+        const createdId = res.ok ? callIdOf(res.data) : '';
+        if (createdId) {
+          void deps.emit(EVENTS.CALL_END, { callId: createdId, targetUserId: input.peer.id }).catch(() => undefined);
+        }
+        return;
+      }
       if (!res.ok) {
         const code = res.error?.code ?? 'SERVICE_UNAVAILABLE';
         if (code === 'RATE_LIMITED') store().patch({ callBlockedUntil: now() + RATE_LIMIT_BLOCK_MS });
         showEnded({ text: inviteErrorText(code), retry: false, closeAfterMs: 3000 });
         return;
       }
-      const data = (res.data ?? {}) as { _id?: unknown; id?: unknown };
-      const id = String(data._id ?? data.id ?? '');
+      const id = callIdOf(res.data);
       store().patch({ call: { ...call, callId: id, status: 'RINGING' }, localPhase: 'IN_CALL' });
       // Dự phòng khi không nhận được call:end MISSED của server (mất kết nối): tự kết thúc sau thời gian đổ chuông.
       ringTimer = setTimeout(() => {
@@ -565,6 +621,7 @@ export function createCallController(deps: CallControllerDeps) {
       if (!res.ok) {
         stopStream(acquired.stream);
         media = null;
+        early = null;
         store().patch({ incoming: null, localPhase: 'IDLE' });
         deps.toast('call', vi.calls.ended.HANGUP);
         return;
@@ -584,6 +641,7 @@ export function createCallController(deps: CallControllerDeps) {
       });
       adoptStream(acquired);
       await createSession('callee');
+      flushEarly();
       deps.navigate(`/call/${inc.callId}`);
     },
 
@@ -593,6 +651,7 @@ export function createCallController(deps: CallControllerDeps) {
       if (!inc) return;
       media?.cancel();
       media = null;
+      early = null;
       store().patch({ incoming: null, localPhase: store().call ? store().localPhase : 'IDLE', mediaError: null });
       await deps.emit(EVENTS.CALL_REJECT, { callId: inc.callId, callerId: inc.caller.id }).catch(() => undefined);
       deps.onCallFinished?.();

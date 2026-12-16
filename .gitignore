@@ -8,3 +8,4 @@ test-results/
 lighthouse-report/
 .lighthouseci/
 *.tsbuildinfo
+certs/

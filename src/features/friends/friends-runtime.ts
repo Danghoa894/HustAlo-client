@@ -17,8 +17,7 @@ export function startFriendsRuntime({ queryClient }: { queryClient: QueryClient 
     const userId = refId(raw.addresseeId);
     queryClient.setQueryData<SentRequests>(friendKeys.sent, (prev) => {
       if (!prev?.[userId]) return prev;
-      const next = { ...prev };
-      delete next[userId];
+      const { [userId]: _removed, ...next } = prev;
       return next;
     });
     void queryClient.invalidateQueries({ queryKey: friendKeys.list });

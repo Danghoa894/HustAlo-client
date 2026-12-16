@@ -1,5 +1,6 @@
 // client/src/features/calls/OutgoingCallScreen.tsx — gọi đi (ui_ux_spec.md §3.6): PREPARING_MEDIA → "Đang chuẩn bị…"
-// (3 s → "Đang chờ cấp quyền…"), INITIATED "Đang gọi…", RINGING "Đang đổ chuông…" + ringback; "Hủy" luôn bấm được.
+// (3 s → "Đang chờ cấp quyền…"), chờ ACK call:invite "Đang gọi…", RINGING "Đang đổ chuông…" + ringback; "Hủy" luôn
+// bấm được.
 import { Avatar } from '../../components/ui/Avatar';
 import { vi } from '../../i18n/vi';
 import { useCallStore, type ActiveCall } from '../../stores/call.store';

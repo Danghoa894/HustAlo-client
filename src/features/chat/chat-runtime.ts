@@ -99,7 +99,7 @@ export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOpti
     userId: meId,
     storage: storage ?? (hasIndexedDb() ? idbStorage() : memoryStorage()),
     send: async (item) => {
-      const res = await emitWithAck<unknown>(EVENTS.MESSAGE_SEND, {
+      const res = await emitWithAck(EVENTS.MESSAGE_SEND, {
         clientMessageId: item.clientMessageId,
         conversationId: item.conversationId,
         type: item.type,

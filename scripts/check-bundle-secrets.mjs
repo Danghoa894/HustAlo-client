@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 // fileURLToPath: đúng cả với đường dẫn Windows có dấu cách/ký tự bị mã hóa trong URL.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
-// Monorepo HustAlo (D-24): đọc server/.env để biết giá trị secret cần quét.
-const serverDir = process.env.HUSTALO_SERVER_DIR ?? join(root, '..', 'HustAlo');
+// hustalo-server: đọc .env của backend để biết giá trị secret cần quét trong bundle.
+const serverDir = process.env.HUSTALO_SERVER_DIR ?? join(root, '..', 'hustalo-server');
 const parseEnvFile = (p) =>
   existsSync(p)
     ? Object.fromEntries(
@@ -19,30 +19,16 @@ const parseEnvFile = (p) =>
       )
     : {};
 
-const serverEnv = { ...parseEnvFile(join(serverDir, 'server', '.env')), ...process.env };
+const serverEnv = { ...parseEnvFile(join(serverDir, '.env')), ...process.env };
 const secrets = [];
-for (const name of [
-  'JWT_ACCESS_SECRET',
-  'REFRESH_TOKEN_PEPPER',
-  'XIRSYS_IDENT',
-  'XIRSYS_SECRET',
-  'TURN_FALLBACK_CREDENTIAL',
-  'SEED_PASSWORD',
-]) {
+for (const name of ['JWT_ACCESS_SECRET', 'TURN_SECRET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']) {
   if ((serverEnv[name] ?? '').length >= 8) secrets.push([name, serverEnv[name]]);
 }
-const redisPass = /^redis:\/\/[^:]*:([^@]+)@/.exec(serverEnv.REDIS_URL ?? '')?.[1];
-if (redisPass && redisPass.length >= 8) secrets.push(['REDIS_URL(password)', redisPass]);
-try {
-  for (const [id, key] of Object.entries(JSON.parse(serverEnv.DATA_ENCRYPTION_KEYS ?? '{}'))) {
-    secrets.push([`DATA_ENCRYPTION_KEYS.${id}`, String(key)]);
-  }
-} catch {
-  /* env.ts đã chặn JSON sai khi chạy server; ở đây bỏ qua */
-}
+const mongoPass = /^mongodb(?:\+srv)?:\/\/[^:]*:([^@]+)@/.exec(serverEnv.MONGODB_URI ?? '')?.[1];
+if (mongoPass && mongoPass.length >= 8) secrets.push(['MONGODB_URI(password)', mongoPass]);
 
 let failed = false;
-const forbiddenName = /SECRET|PEPPER|PASSWORD|CREDENTIAL|PRIVATE|XIRSYS|DATA_ENCRYPTION|JWT/i;
+const forbiddenName = /SECRET|PASSWORD|CREDENTIAL|PRIVATE|JWT|AWS_|TURN_/i;
 const clientEnvNames = [
   ...['.env', '.env.local', '.env.production', '.env.production.local'].flatMap((f) =>
     Object.keys(parseEnvFile(join(root, f))),

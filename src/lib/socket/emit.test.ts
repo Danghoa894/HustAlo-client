@@ -27,9 +27,7 @@ describe('lib/socket/emit emitWithAck', () => {
 
   it('ACK lỗi được trả nguyên dạng {ok:false, error}', async () => {
     const { emitter } = fakeEmitter(() => [null, { ok: false, error: { code: 'RATE_LIMITED', message: 'x' } }]);
-    await expect(
-      emitWithAck(EVENTS.CONVERSATION_JOIN, { conversationId: 'c1' }, emitter),
-    ).resolves.toMatchObject({
+    await expect(emitWithAck(EVENTS.CONVERSATION_JOIN, { conversationId: 'c1' }, emitter)).resolves.toMatchObject({
       ok: false,
       error: { code: 'RATE_LIMITED' },
     });
@@ -37,8 +35,8 @@ describe('lib/socket/emit emitWithAck', () => {
 
   it('không có ACK trong thời hạn → AckTimeoutError', async () => {
     const { emitter } = fakeEmitter(() => [new Error('operation has timed out'), undefined]);
-    await expect(
-      emitWithAck(EVENTS.CONVERSATION_JOIN, { conversationId: 'c1' }, emitter),
-    ).rejects.toBeInstanceOf(AckTimeoutError);
+    await expect(emitWithAck(EVENTS.CONVERSATION_JOIN, { conversationId: 'c1' }, emitter)).rejects.toBeInstanceOf(
+      AckTimeoutError,
+    );
   });
 });

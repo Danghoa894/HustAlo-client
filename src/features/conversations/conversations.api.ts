@@ -40,7 +40,7 @@ export const conversationsApi = {
 
 /** Chi tiết hội thoại qua cache (dùng chung với ChatRoomPane). */
 export function fetchConversation(queryClient: QueryClient, id: string): Promise<Conversation> {
-  return queryClient.fetchQuery({
+  return queryClient.query({
     queryKey: conversationKeys.one(id),
     queryFn: () => conversationsApi.get(id),
     staleTime: DETAIL_STALE_MS,

@@ -2,7 +2,7 @@
 // Hồi quy E2E TC-AC-070: trước đây CallRoute nằm dưới route /call/:callId rồi gọi useRoutes(…, { pathname: '/chats/…' })
 // → React Router ném "the location pathname must begin with the portion of the URL pathname that was matched by all
 // parent routes" và cả app sập ngay khi bấm gọi.
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RouterProvider, createMemoryRouter, type RouteObject } from 'react-router-dom';
 import { useAuthStore } from '../stores/auth.store';
@@ -26,6 +26,7 @@ function renderAt(entry: { pathname: string; state?: unknown }) {
 
 beforeEach(() => {
   useAuthStore.setState({ accessToken: 'tok', bootstrapped: true });
+  useUiStore.setState({ toasts: [] });
 });
 afterEach(() => {
   useCallStore.getState().reset();
@@ -43,14 +44,11 @@ describe('AppRoutes — route cuộc gọi (ui_ux_spec.md §2)', () => {
       call: {
         callId: 'c1',
         conversationId: 'abc',
-        callType: 'VOICE',
+        callType: 'AUDIO',
         role: 'caller',
         peer: { id: 'u2', displayName: 'Bob', avatarUrl: null },
         status: 'RINGING',
-        version: 1,
-        endReason: null,
         connectedAt: null,
-        ringExpiresAt: null,
       },
     });
     const router = renderAt({ pathname: '/call/c1', state: { backgroundLocation: '/chats/abc' } });
@@ -69,5 +67,25 @@ describe('AppRoutes — route cuộc gọi (ui_ux_spec.md §2)', () => {
     expect(await screen.findByText('danh sách')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/chats');
     expect(useUiStore.getState().toasts.map((x) => x.text)).toContain(t.calls.ended.HANGUP);
+  });
+
+  it('cuộc gọi đang hiện rồi kết thúc (đóng bình thường) → không toast lần nữa, vẫn vẽ trang nền', () => {
+    useCallStore.getState().patch({
+      call: {
+        callId: 'c1',
+        conversationId: 'abc',
+        callType: 'AUDIO',
+        role: 'callee',
+        peer: { id: 'u2', displayName: 'Bob', avatarUrl: null },
+        status: 'CONNECTED',
+        connectedAt: null,
+      },
+    });
+    renderAt({ pathname: '/call/c1', state: { backgroundLocation: '/chats/abc' } });
+    act(() => {
+      useCallStore.getState().patch({ call: null, ended: null });
+    });
+    expect(useUiStore.getState().toasts).toHaveLength(0);
+    expect(screen.getByText('phòng chat')).toBeInTheDocument();
   });
 });

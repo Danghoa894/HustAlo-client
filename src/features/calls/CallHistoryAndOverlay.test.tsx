@@ -1,9 +1,11 @@
 import type { CallRecord } from '../../lib/api/contract';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
+import { useAuthStore } from '../../stores/auth.store';
 import { useCallStore, type ActiveCall } from '../../stores/call.store';
+import { userMe } from '../../test/fixtures';
 import { CallHistoryList } from './CallHistoryList';
 import { CallOverlay } from './CallOverlay';
 import { callsApi } from './calls.api';
@@ -55,14 +57,14 @@ const sampleCall = (overrides: Partial<ActiveCall> = {}): ActiveCall => ({
   role: 'caller',
   peer: { id: 'u-bob', displayName: 'Bob', avatarUrl: null },
   status: 'RINGING',
-  version: 1,
-  endReason: null,
   connectedAt: null,
-  ringExpiresAt: null,
   ...overrides,
 });
 
 describe('CallHistoryList và CallOverlay', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ accessToken: 'tok', user: userMe(), bootstrapped: true });
+  });
   afterEach(() => {
     vi.restoreAllMocks();
     useCallStore.getState().reset();
@@ -74,47 +76,59 @@ describe('CallHistoryList và CallOverlay', () => {
   });
 
   it('CallHistoryList hiển thị trạng thái rỗng khi chưa có cuộc gọi', async () => {
-    vi.spyOn(callsApi, 'page').mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(callsApi, 'list').mockResolvedValue([]);
     renderWithQuery(<CallHistoryList />);
 
     expect(await screen.findByText(t.calls.historyEmpty)).toBeInTheDocument();
   });
 
-  it('CallHistoryList hiển thị cuộc gọi nhỡ, thời lượng cuộc gọi hoàn tất và gọi lại đúng peer', async () => {
+  it('CallHistoryList hiển thị cuộc gọi nhỡ, thời lượng cuộc gọi hoàn tất, hủy trước khi nghe; gọi lại đúng peer', async () => {
     const items: CallRecord[] = [
       {
         id: 'rec-1',
         conversationId: 'conv-1',
-        callType: 'VOICE',
+        callType: 'AUDIO',
         direction: 'INCOMING',
         status: 'MISSED',
-        endReason: 'TIMEOUT',
-        connectedAt: null,
+        answeredAt: null,
         endedAt: '2026-11-04T09:00:30.000Z',
-        durationSec: null,
+        durationSec: 0,
         createdAt: '2026-11-04T09:00:00.000Z',
-        peer: { id: 'u-alice', username: 'alice', displayName: 'Alice', avatarUrl: null },
+        peer: { id: 'u-alice', username: 'alice', displayName: 'Alice', avatarUrl: null, lastSeenAt: null },
       },
       {
         id: 'rec-2',
         conversationId: 'conv-2',
         callType: 'VIDEO',
         direction: 'OUTGOING',
-        status: 'ENDED',
-        endReason: 'HANGUP',
-        connectedAt: '2026-11-04T08:00:05.000Z',
+        status: 'COMPLETED',
+        answeredAt: '2026-11-04T08:00:05.000Z',
         endedAt: '2026-11-04T08:02:10.000Z',
         durationSec: 125,
         createdAt: '2026-11-04T08:00:00.000Z',
-        peer: { id: 'u-bob', username: 'bob', displayName: 'Bob', avatarUrl: null },
+        peer: { id: 'u-bob', username: 'bob', displayName: 'Bob', avatarUrl: null, lastSeenAt: null },
+      },
+      {
+        id: 'rec-3',
+        conversationId: null,
+        callType: 'AUDIO',
+        direction: 'OUTGOING',
+        status: 'COMPLETED',
+        answeredAt: null,
+        endedAt: '2026-11-04T07:00:10.000Z',
+        durationSec: 0,
+        createdAt: '2026-11-04T07:00:00.000Z',
+        peer: { id: 'u-carol', username: 'carol', displayName: 'Carol', avatarUrl: null, lastSeenAt: null },
       },
     ];
-    vi.spyOn(callsApi, 'page').mockResolvedValue({ items, nextCursor: null });
+    const list = vi.spyOn(callsApi, 'list').mockResolvedValue(items);
     renderWithQuery(<CallHistoryList />);
 
     const aliceName = await screen.findByText('Alice');
+    expect(list).toHaveBeenCalledWith(userMe().id);
     expect(aliceName).toHaveClass('text-danger');
     expect(screen.getByText('02:05')).toBeInTheDocument();
+    expect(screen.getByText(t.calls.outcome.CANCELLED)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: t.calls.callBack('Bob') }));
     expect(actionsMock.startCall).toHaveBeenCalledWith({

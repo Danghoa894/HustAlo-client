@@ -31,7 +31,9 @@ export const messagesApi = {
   search: async (conversationId: string, q: string): Promise<Message[]> =>
     (await http<unknown[]>(`${base(conversationId)}/search?q=${encodeURIComponent(q)}`)).map(toMessage),
   edit: async (messageId: string, content: string): Promise<Message> =>
-    toMessage(await http<unknown>(`/messages/${encodeURIComponent(messageId)}`, { method: 'PATCH', body: { content } })),
+    toMessage(
+      await http<unknown>(`/messages/${encodeURIComponent(messageId)}`, { method: 'PATCH', body: { content } }),
+    ),
   recall: async (messageId: string): Promise<Message> =>
     toMessage(await http<unknown>(`/messages/${encodeURIComponent(messageId)}/revoke`, { method: 'POST' })),
   upload: (file: File): Promise<UploadedFile> => {
@@ -60,7 +62,9 @@ export async function syncLatest(queryClient: QueryClient, conversationId: strin
   const overlaps = !newest || page.items.some((m) => m.id === newest.id) || page.nextBefore === null;
   const known = new Set(prev.items.map((m) => m.id));
   queryClient.setQueryData<MessagesState>(messagesKey(conversationId), (cur) =>
-    overlaps && cur ? { ...cur, items: mergeMessages(cur.items, page.items) } : { items: page.items, nextBefore: page.nextBefore },
+    overlaps && cur
+      ? { ...cur, items: mergeMessages(cur.items, page.items) }
+      : { items: page.items, nextBefore: page.nextBefore },
   );
   return page.items.filter((m) => !known.has(m.id));
 }

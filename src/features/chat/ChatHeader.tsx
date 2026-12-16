@@ -99,7 +99,13 @@ export function roomAvatar(c: Conversation, meId: string): string | null {
   return c.members.find((m) => m.userId !== meId)?.user.avatarUrl ?? null;
 }
 
-export function ChatHeader({ conversation, onToggleSearch }: { conversation: Conversation; onToggleSearch: () => void }) {
+export function ChatHeader({
+  conversation,
+  onToggleSearch,
+}: {
+  conversation: Conversation;
+  onToggleSearch: () => void;
+}) {
   const meId = useAuthStore((s) => s.user?.id ?? '');
   const name = roomName(conversation, meId);
   const peer = conversation.type === 'GROUP' ? undefined : conversation.members.find((m) => m.userId !== meId)?.user;

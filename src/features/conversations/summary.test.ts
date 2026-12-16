@@ -29,7 +29,9 @@ describe('dòng danh sách chat', () => {
   it('tin của mình "Bạn: "; DIRECT của người kia không tiền tố; GROUP của người khác "{tên}: "', () => {
     expect(previewOf(direct({ lastMessage: last() }), ME_ID)).toBe('Bạn: Hẹn mai nhé');
     expect(previewOf(direct({ lastMessage: last({ senderId: BOB_ID }) }), ME_ID)).toBe('Hẹn mai nhé');
-    expect(previewOf(group({ lastMessage: last({ senderId: BOB_ID }) }), ME_ID)).toBe(`${BOB.displayName}: Hẹn mai nhé`);
+    expect(previewOf(group({ lastMessage: last({ senderId: BOB_ID }) }), ME_ID)).toBe(
+      `${BOB.displayName}: Hẹn mai nhé`,
+    );
   });
 
   it('thu hồi → "Tin nhắn đã bị thu hồi"; ảnh → "[Hình ảnh]"', () => {

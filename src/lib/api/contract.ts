@@ -60,7 +60,7 @@ export const CALL_ICE_QUEUE_MAX = 200;
 export const TURN_REFRESH_BEFORE_S = 5 * 60;
 
 // ---- Hàm tiện ích văn bản ----
-const EDGE_TRIM = /^[\s​-‍⁠﻿]+|[\s​-‍⁠﻿]+$/gu;
+const EDGE_TRIM = /^[\s\u200B-\u200D\u2060\uFEFF]+|[\s\u200B-\u200D\u2060\uFEFF]+$/gu;
 
 /** NFC + bỏ khoảng trắng/zero-width hai đầu (server cũng trim content). */
 export function normalizeMessageText(input: string): string {
@@ -73,17 +73,14 @@ export function countCodePoints(s: string): number {
 
 /** Bỏ dấu tiếng Việt, đ→d, chữ thường — lọc danh sách hội thoại cục bộ. */
 export function normalizeForSearch(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'd')
-    .toLowerCase()
-    .trim();
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase().trim();
 }
 
 /** Thứ tự tin: (createdAt, id) tăng dần — ObjectId tăng theo thời gian tạo. */
-export function compareMessageOrder(a: { createdAt: string; id: string }, b: { createdAt: string; id: string }): number {
+export function compareMessageOrder(
+  a: { createdAt: string; id: string },
+  b: { createdAt: string; id: string },
+): number {
   const dt = Date.parse(a.createdAt) - Date.parse(b.createdAt);
   if (dt !== 0) return dt;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -297,14 +294,7 @@ export const CALL_TERMINAL_STATUSES: readonly CallStatus[] = [
   'FAILED',
 ];
 export type CallEndReason =
-  | 'HANGUP'
-  | 'REJECTED'
-  | 'CANCELLED'
-  | 'TIMEOUT'
-  | 'BUSY'
-  | 'NETWORK_FAILURE'
-  | 'MEDIA_FAILURE'
-  | 'PEER_DISCONNECTED';
+  'HANGUP' | 'REJECTED' | 'CANCELLED' | 'TIMEOUT' | 'BUSY' | 'NETWORK_FAILURE' | 'MEDIA_FAILURE' | 'PEER_DISCONNECTED';
 export type CallLocalPhase = 'IDLE' | 'PREPARING_MEDIA' | 'IN_CALL';
 
 /** Một dòng lịch sử cuộc gọi (GET /calls) theo góc nhìn người xem. */

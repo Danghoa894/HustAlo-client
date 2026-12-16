@@ -30,12 +30,7 @@ export function MessageContent({ m, mine }: { m: Message; mine: boolean }) {
     return (
       <span className="flex flex-col gap-1">
         <a href={url} target="_blank" rel="noopener noreferrer" aria-label={vi.chat.openImage(m.file.name)}>
-          <img
-            src={url}
-            alt={m.file.name}
-            loading="lazy"
-            className="max-h-72 max-w-full rounded-md object-contain"
-          />
+          <img src={url} alt={m.file.name} loading="lazy" className="max-h-72 max-w-full rounded-md object-contain" />
         </a>
         {caption}
       </span>
