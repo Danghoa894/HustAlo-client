@@ -12,6 +12,7 @@ import { IconButton } from '../../components/ui/IconButton';
 import { Spinner } from '../../components/ui/Spinner';
 import { vi } from '../../i18n/vi';
 import { MESSAGE_MAX_LENGTH, countCodePoints, normalizeMessageText, type Message } from '../../lib/api/contract';
+import { EmojiPicker } from './EmojiPicker';
 import { messageSnippet } from './MessageContent';
 import { useTypingEmitter } from './useTypingEmitter';
 
@@ -101,6 +102,20 @@ export function Composer({
     onCancelEdit();
   };
 
+  const insertEmoji = (emoji: string) => {
+    const el = ref.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + emoji + text.slice(end);
+    setText(next);
+    if (!editing) typing.onInput(next);
+    const caret = start + emoji.length;
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(caret, caret);
+    });
+  };
+
   const submit = async () => {
     if (!canSend) return;
     if (editing) {
@@ -175,6 +190,7 @@ export function Composer({
             />
           </>
         )}
+        <EmojiPicker onSelect={insertEmoji} />
         <textarea
           ref={ref}
           rows={1}

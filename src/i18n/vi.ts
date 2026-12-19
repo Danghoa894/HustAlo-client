@@ -54,6 +54,13 @@ export const vi = {
     readBy: (x: number, y: number) => `Đã xem bởi ${x}/${y}`,
     composerLabel: 'Nhập tin nhắn',
     composerPlaceholder: 'Nhập tin nhắn…',
+    emojiPicker: 'Chọn biểu tượng cảm xúc',
+    emojiCategories: {
+      smileys: 'Biểu cảm',
+      gestures: 'Cử chỉ',
+      hearts: 'Trái tim',
+      objects: 'Hoạt động',
+    },
     send: 'Gửi',
     counter: (n: number) => `${n}/${MESSAGE_MAX_LENGTH}`,
     editing: 'Đang sửa tin nhắn',
