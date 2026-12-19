@@ -42,21 +42,23 @@ test('lịch sử 2 trang, tìm tin, gửi tệp, mất mạng rồi gửi lại
   const { conversation } = await api<{ conversation: { _id: string } }>(request, a, 'POST', '/conversations/direct', {
     userId: b.id,
   });
-  const range = (from: number) => Array.from({ length: 20 }, (_, i) => `tin số ${String(from + i).padStart(2, '0')}`);
-  await sendMany(a, conversation._id, range(1));
-  await sendMany(b, conversation._id, range(21));
+  const range = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => `tin số ${String(from + i).padStart(2, '0')}`);
+  // Giữ số tin khởi tạo của Alice < 20 (ngưỡng rate-limit 20 tin / 10 s) để bước gửi tệp ngay sau không bị chặn.
+  await sendMany(a, conversation._id, range(1, 16));
+  await sendMany(b, conversation._id, range(17, 18));
 
   const alice = await openParty(browser, a, `/chats/${conversation._id}`);
   const bob = await openParty(browser, b, `/chats/${conversation._id}`);
   parties.push(alice, bob);
 
   // Trang đầu 30 tin mới nhất; cuộn lên đầu → GET …/messages?cursor= tải phần còn lại, không trùng tin.
-  await expect(log(alice).getByText('tin số 40')).toBeVisible();
+  await expect(log(alice).getByText('tin số 34')).toBeVisible();
   await expect(log(alice).getByText('tin số 01')).toHaveCount(0);
   await log(alice).hover();
   await alice.page.mouse.wheel(0, -20_000);
   await expect(log(alice).getByText('tin số 01')).toHaveCount(1);
-  await expect(log(alice).getByRole('article')).toHaveCount(40);
+  await expect(log(alice).getByRole('article')).toHaveCount(34);
 
   // Tìm tin (GET …/messages/search?q=; server tìm theo từng từ bằng $text, nhiều từ = HOẶC) → bấm kết quả nhảy tới tin.
   await alice.page.getByRole('button', { name: t.chat.searchMessages }).click();
