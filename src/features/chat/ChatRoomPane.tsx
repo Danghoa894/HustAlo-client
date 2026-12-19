@@ -138,7 +138,7 @@ function RoomBody({ conversation, meId, title }: { conversation: Conversation; m
   const queryClient = useQueryClient();
   const { query, loadOlder, loadingOlder, olderError } = useMessages(id);
   const { sendText, sendFile, uploading } = useSendMessage(id);
-  const { edit, recall } = useMessageMutations(id);
+  const { edit, recall, react } = useMessageMutations(id);
   const [editing, setEditing] = useState<Message | null>(null);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   // Cursor đọc lúc mở phòng: ngăn "Tin nhắn chưa đọc" đứng yên dù đọc tới đâu trong lúc đang mở.
@@ -203,6 +203,9 @@ function RoomBody({ conversation, meId, title }: { conversation: Conversation; m
         onReply={(m) => {
           setEditing(null);
           setReplyingTo(m);
+        }}
+        onReact={(m, emoji) => {
+          void react(m.id, emoji);
         }}
       />
     );

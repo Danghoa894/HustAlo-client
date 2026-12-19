@@ -33,6 +33,7 @@ export interface MessageListProps {
   onEdit: (m: Message) => void;
   onRecall: (m: Message) => Promise<boolean>;
   onReply: (m: Message) => void;
+  onReact?: (m: Message, emoji: string) => void;
 }
 
 const reducedMotion = () =>
@@ -175,6 +176,7 @@ export function MessageList(props: MessageListProps) {
                   onEdit={props.onEdit}
                   onRecall={props.onRecall}
                   onReply={props.onReply}
+                  {...(props.onReact ? { onReact: props.onReact } : {})}
                 />
               );
             }
