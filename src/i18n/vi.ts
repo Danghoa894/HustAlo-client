@@ -94,6 +94,8 @@ export const vi = {
     recall: 'Thu hồi',
     confirmRecall: 'Thu hồi tin nhắn này với mọi người?',
     messageActions: 'Tùy chọn tin nhắn',
+    react: 'Thả cảm xúc',
+    reactionLabel: (emoji: string, count: number) => `${emoji} (${count})`,
     block: 'Chặn',
     unblock: 'Bỏ chặn',
     sayHello: (name: string) => `Hãy gửi lời chào đến ${name}`,

@@ -12,6 +12,7 @@ import type {
   MemberRole,
   Message,
   MessageFile,
+  MessageReaction,
   MessageType,
   UserMe,
   UserPublic,
@@ -63,6 +64,18 @@ const MESSAGE_TYPES: readonly MessageType[] = ['TEXT', 'IMAGE', 'FILE', 'SYSTEM'
 const toMessageType = (v: unknown): MessageType =>
   MESSAGE_TYPES.includes(v as MessageType) ? (v as MessageType) : 'TEXT';
 
+function toReactions(raw: unknown): MessageReaction[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MessageReaction[] = [];
+  for (const item of raw) {
+    if (!isObj(item)) continue;
+    const emoji = str(item.emoji);
+    const userId = refId(item.userId);
+    if (emoji && userId) out.push({ emoji, userId });
+  }
+  return out;
+}
+
 /**
  * Tin nhắn. `senderId` đã populate ở history/message:send/message:new, chưa populate ở message:updated /
  * message:recalled → sender.displayName rỗng (mergeMessages giữ tên của bản đã có trong cache).
@@ -88,6 +101,7 @@ export function toMessage(raw: unknown): Message {
     createdAt: str(m.createdAt),
     editedAt: strOrNull(m.editedAt),
     recalledAt: strOrNull(m.recalledAt),
+    reactions: toReactions(m.reactions),
   };
 }
 

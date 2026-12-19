@@ -105,5 +105,9 @@ export function useMessageMutations(conversationId: string) {
     [handle],
   );
   const recall = useCallback((messageId: string) => handle(() => messagesApi.recall(messageId)), [handle]);
-  return { edit, recall };
+  const react = useCallback(
+    (messageId: string, emoji: string) => handle(() => messagesApi.react(messageId, emoji)),
+    [handle],
+  );
+  return { edit, recall, react };
 }

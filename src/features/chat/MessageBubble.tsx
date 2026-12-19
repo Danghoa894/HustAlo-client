@@ -16,6 +16,7 @@ import { MessageActions } from './MessageActions';
 import { MessageContent, messageSnippet } from './MessageContent';
 import { MessageMeta } from './MessageMeta';
 import { MessageStatusIcon } from './MessageStatusIcon';
+import { ReactionBar, ReactionPickerButton } from './ReactionBar';
 import { hasMessageActions, type OwnStatus } from './message-state';
 import { useMessageMenuTrigger } from './useMessageMenuTrigger';
 
@@ -56,6 +57,7 @@ export interface MessageBubbleProps {
   onEdit: (m: Message) => void;
   onRecall: (m: Message) => Promise<boolean>;
   onReply: (m: Message) => void;
+  onReact?: (m: Message, emoji: string) => void;
 }
 
 export function MessageBubble({
@@ -72,6 +74,7 @@ export function MessageBubble({
   onEdit,
   onRecall,
   onReply,
+  onReact,
 }: MessageBubbleProps) {
   const time = formatClock(m.createdAt);
   const name = m.sender.displayName;
@@ -110,7 +113,29 @@ export function MessageBubble({
             open={menuOpen}
             onOpenChange={setMenuOpen}
           />
+          {onReact && m.recalledAt === null ? (
+            <ReactionPickerButton
+              mine={mine}
+              onReact={(emoji) => {
+                onReact(m, emoji);
+              }}
+            />
+          ) : null}
         </div>
+        {m.recalledAt === null && m.reactions && m.reactions.length > 0 ? (
+          <ReactionBar
+            reactions={m.reactions}
+            meId={meId}
+            mine={mine}
+            {...(onReact
+              ? {
+                  onToggle: (emoji: string) => {
+                    onReact(m, emoji);
+                  },
+                }
+              : {})}
+          />
+        ) : null}
         <MessageMeta time={last ? time : null} edited={m.editedAt !== null && m.recalledAt === null}>
           {status && last ? <MessageStatusIcon status={status} /> : null}
         </MessageMeta>

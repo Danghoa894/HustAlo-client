@@ -192,6 +192,7 @@ export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOpti
   socket.on(EVENTS.MESSAGE_NEW, onNew);
   socket.on(EVENTS.MESSAGE_UPDATED, onChanged);
   socket.on(EVENTS.MESSAGE_RECALLED, onChanged);
+  socket.on(EVENTS.MESSAGE_REACTED, onChanged);
   socket.on(EVENTS.MESSAGE_DELIVERED, onDelivered);
   socket.on(EVENTS.MESSAGE_SEEN, onSeen);
   socket.on('connect', onConnect);
@@ -208,6 +209,7 @@ export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOpti
     socket.off(EVENTS.MESSAGE_NEW, onNew);
     socket.off(EVENTS.MESSAGE_UPDATED, onChanged);
     socket.off(EVENTS.MESSAGE_RECALLED, onChanged);
+    socket.off(EVENTS.MESSAGE_REACTED, onChanged);
     socket.off(EVENTS.MESSAGE_DELIVERED, onDelivered);
     socket.off(EVENTS.MESSAGE_SEEN, onSeen);
     socket.off('connect', onConnect);

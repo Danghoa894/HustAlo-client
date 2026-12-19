@@ -213,6 +213,11 @@ export interface MessageFile {
   size: number;
 }
 
+export interface MessageReaction {
+  emoji: string;
+  userId: string;
+}
+
 export interface Message {
   id: string;
   conversationId: string;
@@ -226,6 +231,7 @@ export interface Message {
   createdAt: string;
   editedAt: string | null;
   recalledAt: string | null;
+  reactions?: MessageReaction[];
 }
 
 export interface MessagePage {
@@ -336,6 +342,8 @@ export const EVENTS = {
   MESSAGE_NEW: 'message:new',
   MESSAGE_UPDATED: 'message:updated',
   MESSAGE_RECALLED: 'message:recalled',
+  MESSAGE_REACT: 'message:react',
+  MESSAGE_REACTED: 'message:reacted',
   MESSAGE_DELIVERED: 'message:delivered',
   MESSAGE_SEEN: 'message:seen',
   TYPING_START: 'typing:start',

@@ -36,6 +36,13 @@ export const messagesApi = {
     ),
   recall: async (messageId: string): Promise<Message> =>
     toMessage(await http<unknown>(`/messages/${encodeURIComponent(messageId)}/revoke`, { method: 'POST' })),
+  react: async (messageId: string, emoji: string): Promise<Message> =>
+    toMessage(
+      await http<unknown>(`/messages/${encodeURIComponent(messageId)}/reactions`, {
+        method: 'POST',
+        body: { emoji },
+      }),
+    ),
   upload: (file: File): Promise<UploadedFile> => {
     const form = new FormData();
     form.append('file', file);
