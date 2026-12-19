@@ -1,15 +1,19 @@
 // client/src/features/chat/MessageContent.tsx — phần thân bubble theo loại tin:
 // - TEXT: nội dung dir="auto", React escape (không dangerouslySetInnerHTML).
-// - IMAGE: ảnh từ file.url (đường dẫn /uploads cùng origin hoặc http(s)), bấm mở ảnh gốc ở tab mới; chú thích (nếu có).
+// - IMAGE: ảnh từ file.url (đường dẫn /uploads cùng origin hoặc http(s)), bấm mở xem phóng to (ImageLightbox) hoặc
+//   Ctrl/Cmd+Click mở tab mới; chú thích (nếu có).
 // - FILE: tên + dung lượng, liên kết tải xuống.
 // - Đã thu hồi: placeholder nghiêng.
 import { Ban, FileText } from 'lucide-react';
+import { useState } from 'react';
 import { safeImageUrl } from '../../components/ui/Avatar';
 import { vi } from '../../i18n/vi';
 import type { Message } from '../../lib/api/contract';
 import { formatBytes } from '../../lib/time/format';
+import { ImageLightbox } from './ImageLightbox';
 
 export function MessageContent({ m, mine }: { m: Message; mine: boolean }) {
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   // Trên bubble của mình (nền primary) chữ phụ phải giữ màu chữ bubble để đủ tương phản AA.
   const muted = mine ? '' : 'text-text-secondary';
   if (m.recalledAt !== null) {
@@ -29,9 +33,33 @@ export function MessageContent({ m, mine }: { m: Message; mine: boolean }) {
   if (m.type === 'IMAGE' && m.file && url) {
     return (
       <span className="flex flex-col gap-1">
-        <a href={url} target="_blank" rel="noopener noreferrer" aria-label={vi.chat.openImage(m.file.name)}>
-          <img src={url} alt={m.file.name} loading="lazy" className="max-h-72 max-w-full rounded-md object-contain" />
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={vi.chat.openImage(m.file.name)}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            setLightboxOpen(true);
+          }}
+        >
+          <img
+            src={url}
+            alt={m.file.name}
+            loading="lazy"
+            className="max-h-72 max-w-full cursor-zoom-in rounded-md object-contain"
+          />
         </a>
+        {lightboxOpen ? (
+          <ImageLightbox
+            src={url}
+            name={m.file.name}
+            onClose={() => {
+              setLightboxOpen(false);
+            }}
+          />
+        ) : null}
         {caption}
       </span>
     );

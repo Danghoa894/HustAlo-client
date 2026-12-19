@@ -119,8 +119,9 @@ test('trưởng nhóm thêm thành viên → người mới nhận tin của nh�
   await expect(alice.page.getByText(t.groups.added(1))).toBeVisible();
   await expect(alice.page.getByRole('list', { name: t.groups.members(4) })).toBeVisible();
 
-  // conversation:member_added → nhóm xuất hiện ở Dave không cần tải lại.
+  // conversation:member_added → nhóm xuất hiện ở Dave không cần tải lại; chờ khung tin của Dave tải xong trước khi Alice gửi.
   await dave.page.getByRole('link', { name: /Nhóm thêm người/ }).click();
+  await expect(log(dave)).toBeVisible();
   await alice.page.keyboard.press('Escape');
   await alice.page.getByLabel(t.chat.composerLabel).fill('Chào Dave');
   await alice.page.getByLabel(t.chat.composerLabel).press('Enter');
