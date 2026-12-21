@@ -118,7 +118,7 @@ export function MessageList(props: MessageListProps) {
         role="log"
         aria-label={vi.chat.messagesLog}
         aria-live="off"
-        className="h-full overflow-y-auto pb-3"
+        className="chat-wallpaper h-full overflow-y-auto pb-3"
       >
         {loadingOlder ? (
           <div className="flex justify-center py-2">

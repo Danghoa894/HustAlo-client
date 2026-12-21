@@ -147,7 +147,7 @@ export function Composer({
   };
 
   return (
-    <div className="border-t border-border bg-surface-2 px-2 pt-2 pb-[max(8px,var(--safe-bottom))] md:px-4">
+    <div className="border-t border-border bg-surface-2/95 px-2 pt-2 pb-[max(8px,var(--safe-bottom))] backdrop-blur-md md:px-4">
       {editing ? (
         <div className="mb-1 flex items-center justify-between rounded-md bg-surface-3 px-3 py-1 text-sm">
           <span>{vi.chat.editing}</span>
