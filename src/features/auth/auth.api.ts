@@ -18,7 +18,18 @@ const toAuth = (r: RawAuth): AuthResponse => ({
   refreshToken: r.refreshToken,
 });
 
+export interface AvailabilityResponse {
+  usernameAvailable?: boolean;
+  displayNameAvailable?: boolean;
+}
+
 export const authApi = {
+  checkAvailability: (q: { username?: string; displayName?: string }): Promise<AvailabilityResponse> => {
+    const params = new URLSearchParams();
+    if (q.username) params.set('username', q.username);
+    if (q.displayName) params.set('displayName', q.displayName);
+    return http<AvailabilityResponse>(`/auth/check-availability?${params.toString()}`, { auth: false });
+  },
   login: async (body: LoginRequest) =>
     toAuth(await http<RawAuth>('/auth/login', { method: 'POST', body, auth: false })),
   register: async (body: RegisterRequest) =>
