@@ -13,6 +13,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   INVALID_CREDENTIALS: 'Email hoặc mật khẩu không đúng',
   EMAIL_ALREADY_EXISTS: 'Email này đã được sử dụng',
   USERNAME_ALREADY_EXISTS: 'Tên người dùng đã tồn tại',
+  DISPLAY_NAME_ALREADY_EXISTS: 'Tên hiển thị đã tồn tại',
   DUPLICATE_VALUE: 'Dữ liệu đã tồn tại.',
   USER_NOT_FOUND: 'Không tìm thấy người dùng.',
   INVALID_TARGET: 'Không thể thực hiện thao tác này với chính bạn.',

@@ -66,6 +66,7 @@ describe('RegisterPage', () => {
   it.each([
     ['email', 'EMAIL_ALREADY_EXISTS', t.auth.email, t.auth.emailTaken],
     ['username', 'USERNAME_ALREADY_EXISTS', t.auth.username, t.auth.usernameTaken],
+    ['displayName', 'DISPLAY_NAME_ALREADY_EXISTS', t.auth.displayName, t.auth.displayNameTaken],
   ] as const)(
     'TC-AUTH-001 409 trùng %s (%s) → lỗi inline tại trường, focus trường đó',
     async (field, code, label, msg) => {

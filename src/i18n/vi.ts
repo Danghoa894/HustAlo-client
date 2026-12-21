@@ -175,6 +175,8 @@ export const vi = {
     invalidCredentials: 'Email hoặc mật khẩu không đúng',
     emailTaken: 'Email này đã được sử dụng',
     usernameTaken: 'Tên người dùng đã tồn tại',
+    displayNameTaken: 'Tên hiển thị đã tồn tại',
+    nameAvailable: 'Có thể sử dụng',
     invalidEmail: 'Email không hợp lệ',
     invalidUsername: 'Tên người dùng không hợp lệ',
     invalidPassword: 'Mật khẩu cần 8–64 ký tự',

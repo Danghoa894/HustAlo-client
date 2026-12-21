@@ -101,6 +101,10 @@ function ProfileForm({ me }: { me: UserMe }) {
         form.setServerError('username', vi.auth.usernameTaken);
         return;
       }
+      if (err instanceof ApiError && err.code === 'DISPLAY_NAME_ALREADY_EXISTS') {
+        form.setServerError('displayName', vi.auth.displayNameTaken);
+        return;
+      }
       if (err instanceof ApiError && err.code === 'VALIDATION_ERROR') {
         const field = errorFields(err).find((f): f is Field => f === 'displayName' || f === 'username');
         if (field) {

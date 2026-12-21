@@ -2,7 +2,7 @@
 // trùng → 409 EMAIL_ALREADY_EXISTS / USERNAME_ALREADY_EXISTS gắn vào trường; server tự đăng nhập (trả token).
 import { DISPLAY_NAME_MAX, countCodePoints } from '../../lib/api/contract';
 import { useMutation } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { PasswordField } from '../../components/ui/PasswordField';
@@ -58,6 +58,7 @@ export function RegisterPage() {
   const location = useLocation();
   const retry = useRetryAfter();
   const [formError, setFormError] = useState<string | null>(null);
+  const [available, setAvailable] = useState({ username: false, displayName: false });
 
   const register = useMutation({
     mutationFn: authApi.register,
@@ -76,6 +77,10 @@ export function RegisterPage() {
         form.setServerError('username', vi.auth.usernameTaken);
         return;
       }
+      if (err instanceof ApiError && err.code === 'DISPLAY_NAME_ALREADY_EXISTS') {
+        form.setServerError('displayName', vi.auth.displayNameTaken);
+        return;
+      }
       if (err instanceof ApiError && err.code === 'VALIDATION_ERROR') {
         const field = errorFields(err).find((f): f is Field => f in INITIAL);
         if (field) {
@@ -86,6 +91,50 @@ export function RegisterPage() {
       setFormError(formErrorMessage(err));
     },
   });
+
+  const usernameVal = form.values.username.trim();
+  const displayNameVal = form.values.displayName.trim();
+  const setServerError = form.setServerError;
+
+  useEffect(() => {
+    setAvailable((prev) => ({ ...prev, username: false }));
+    if (!usernameVal || usernameError(usernameVal) || register.isPending) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void authApi
+        .checkAvailability({ username: usernameVal })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.usernameAvailable === false) setServerError('username', vi.auth.usernameTaken);
+          else if (res.usernameAvailable === true) setAvailable((prev) => ({ ...prev, username: true }));
+        })
+        .catch(() => undefined);
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [usernameVal, register.isPending, setServerError]);
+
+  useEffect(() => {
+    setAvailable((prev) => ({ ...prev, displayName: false }));
+    if (!displayNameVal || displayNameError(displayNameVal) || register.isPending) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void authApi
+        .checkAvailability({ displayName: displayNameVal })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.displayNameAvailable === false) setServerError('displayName', vi.auth.displayNameTaken);
+          else if (res.displayNameAvailable === true) setAvailable((prev) => ({ ...prev, displayName: true }));
+        })
+        .catch(() => undefined);
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [displayNameVal, register.isPending, setServerError]);
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -113,7 +162,9 @@ export function RegisterPage() {
           autoComplete="username"
           autoCapitalize="none"
           spellCheck={false}
-          hint={vi.auth.usernameHint}
+          hint={
+            available.username ? <span className="text-success">✓ {vi.auth.nameAvailable}</span> : vi.auth.usernameHint
+          }
           {...username}
           onChange={(e) => {
             username.onChange({ target: { value: e.target.value.toLowerCase() } });
@@ -122,7 +173,13 @@ export function RegisterPage() {
         <TextField
           label={vi.auth.displayName}
           autoComplete="name"
-          hint={<DisplayNameCounter value={form.values.displayName} />}
+          hint={
+            available.displayName ? (
+              <span className="text-success">✓ {vi.auth.nameAvailable}</span>
+            ) : (
+              <DisplayNameCounter value={form.values.displayName} />
+            )
+          }
           {...form.field('displayName')}
         />
         <PasswordField
