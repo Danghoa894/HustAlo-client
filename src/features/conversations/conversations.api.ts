@@ -34,6 +34,8 @@ export const conversationsApi = {
     toConversation(await http<unknown>(`${base(id)}/members`, { method: 'POST', body: { userIds } })),
   removeMember: (id: string, userId: string) =>
     http<undefined>(`${base(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+  leaveGroup: (id: string) =>
+    http<{ left: boolean; newOwnerId: string | null }>(`${base(id)}/leave`, { method: 'POST' }),
   searchUsers: async (keyword: string): Promise<UserPublic[]> =>
     (await http<unknown[]>(`/users?keyword=${encodeURIComponent(keyword)}`)).map(toUser),
 };

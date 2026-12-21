@@ -2,12 +2,19 @@
 // GROUP: "Thành viên" (xem; trưởng nhóm thêm/xóa), "Đổi tên nhóm" (chỉ trưởng nhóm — server yêu cầu OWNER).
 // DIRECT: "Kết bạn" (khi chưa là bạn và chưa có lời mời), "Chặn" / "Bỏ chặn" (POST|DELETE /friendships/users/:id/block —
 // server không trả trạng thái chặn nên cả hai mục đều có, kết quả báo bằng toast).
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Menu, type MenuItem } from '../../components/ui/Menu';
+import { errorMessage } from '../../i18n/errors';
 import { vi } from '../../i18n/vi';
 import type { Conversation } from '../../lib/api/contract';
+import { ApiError } from '../../lib/api/http';
 import { useAuthStore } from '../../stores/auth.store';
+import { useUiStore } from '../../stores/ui.store';
+import { dropFromList } from '../conversations/cache';
+import { conversationKeys, conversationsApi } from '../conversations/conversations.api';
 import { useFriendActions, useFriendRequests, useFriends, useSentRequests } from '../friends/friends.api';
 import { MemberManagerDialog } from '../groups/MemberManagerDialog';
 import { RenameGroupDialog } from '../groups/RenameGroupDialog';
@@ -76,7 +83,11 @@ function DirectMenu({ peerId, peerName }: { peerId: string; peerName: string }) 
 
 export function RoomMenu({ conversation }: { conversation: Conversation }) {
   const meId = useAuthStore((s) => s.user?.id ?? '');
-  const [dialog, setDialog] = useState<'members' | 'rename' | null>(null);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const pushToast = useUiStore((s) => s.pushToast);
+  const [dialog, setDialog] = useState<'members' | 'rename' | 'leave' | null>(null);
+  const [leaving, setLeaving] = useState(false);
   if (conversation.type === 'DIRECT') {
     const peer = conversation.members.find((m) => m.userId !== meId)?.user;
     if (!peer) return null;
@@ -101,7 +112,34 @@ export function RoomMenu({ conversation }: { conversation: Conversation }) {
           },
         ]
       : []),
+    {
+      label: vi.groups.leave,
+      danger: true,
+      onSelect: () => {
+        setDialog('leave');
+      },
+    },
   ];
+
+  const onConfirmLeave = () => {
+    setLeaving(true);
+    void conversationsApi
+      .leaveGroup(conversation.id)
+      .then(() => {
+        void dropFromList(queryClient, conversation.id);
+        queryClient.removeQueries({ queryKey: conversationKeys.one(conversation.id) });
+        pushToast('success', vi.groups.left);
+        setDialog(null);
+        void navigate('/chats', { replace: true });
+      })
+      .catch((err: unknown) => {
+        pushToast('error', errorMessage(err instanceof ApiError ? err.code : null));
+        setDialog(null);
+      })
+      .finally(() => {
+        setLeaving(false);
+      });
+  };
 
   return (
     <>
@@ -122,6 +160,16 @@ export function RoomMenu({ conversation }: { conversation: Conversation }) {
           }}
         />
       ) : null}
+      <ConfirmDialog
+        open={dialog === 'leave'}
+        title={isOwner ? vi.groups.confirmLeaveOwner : vi.groups.confirmLeave}
+        confirmLabel={vi.groups.leave}
+        loading={leaving}
+        onCancel={() => {
+          setDialog(null);
+        }}
+        onConfirm={onConfirmLeave}
+      />
     </>
   );
 }

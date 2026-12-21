@@ -148,6 +148,10 @@ export const vi = {
     confirmRemove: (name: string) => `Xóa ${name} khỏi nhóm?`,
     remove: 'Xóa',
     added: (n: number) => `Đã thêm ${n} thành viên`,
+    leave: 'Rời nhóm',
+    confirmLeave: 'Rời khỏi nhóm trò chuyện này?',
+    confirmLeaveOwner: 'Bạn là trưởng nhóm. Nếu rời đi, quyền trưởng nhóm sẽ tự động chuyển cho thành viên tiếp theo.',
+    left: 'Bạn đã rời khỏi nhóm',
   },
   // ui_ux_spec.md §3.1
   auth: {
