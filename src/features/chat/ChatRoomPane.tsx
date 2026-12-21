@@ -28,6 +28,7 @@ import { findSummary } from '../conversations/cache';
 import { conversationKeys, conversationsApi } from '../conversations/conversations.api';
 import { ChatHeader, roomAvatar, roomName } from './ChatHeader';
 import { Composer } from './Composer';
+import { ConversationInfoPanel } from './ConversationInfoPanel';
 import { MessageList } from './MessageList';
 import { MessageSearchPanel } from './MessageSearchPanel';
 import { RoomNotFound } from './RoomNotFound';
@@ -45,6 +46,7 @@ function Room({ id }: { id: string }) {
   const navigate = useNavigate();
   const [removedFrom, setRemovedFrom] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const q = useQuery({ queryKey: conversationKeys.one(id), queryFn: () => conversationsApi.get(id) });
   const title = q.data ? roomName(q.data, meId) : '';
 
@@ -116,8 +118,12 @@ function Room({ id }: { id: string }) {
     <section aria-label={title} className="flex h-full flex-col">
       <ChatHeader
         conversation={q.data}
+        infoOpen={infoOpen}
         onToggleSearch={() => {
           setSearchOpen((v) => !v);
+        }}
+        onToggleInfo={() => {
+          setInfoOpen((v) => !v);
         }}
       />
       {searchOpen ? (
@@ -128,12 +134,32 @@ function Room({ id }: { id: string }) {
           }}
         />
       ) : null}
-      <RoomBody conversation={q.data} meId={meId} title={title} />
+      <RoomBody
+        conversation={q.data}
+        meId={meId}
+        title={title}
+        infoOpen={infoOpen}
+        onCloseInfo={() => {
+          setInfoOpen(false);
+        }}
+      />
     </section>
   );
 }
 
-function RoomBody({ conversation, meId, title }: { conversation: Conversation; meId: string; title: string }) {
+function RoomBody({
+  conversation,
+  meId,
+  title,
+  infoOpen,
+  onCloseInfo,
+}: {
+  conversation: Conversation;
+  meId: string;
+  title: string;
+  infoOpen: boolean;
+  onCloseInfo: () => void;
+}) {
   const id = conversation.id;
   const queryClient = useQueryClient();
   const { query, loadOlder, loadingOlder, olderError } = useMessages(id);
@@ -212,28 +238,33 @@ function RoomBody({ conversation, meId, title }: { conversation: Conversation; m
   }
 
   return (
-    <>
-      {body}
-      <TypingIndicator conversation={conversation} meId={meId} />
-      <Composer
-        key={id}
-        conversationId={id}
-        editing={editing}
-        replyingTo={replyingTo}
-        lastEditable={lastEditable}
-        uploading={uploading}
-        onSend={sendText}
-        onSendFile={sendFile}
-        onStartEdit={setEditing}
-        onSaveEdit={(m, text) => edit(m.id, text)}
-        onCancelEdit={() => {
-          setEditing(null);
-        }}
-        onCancelReply={() => {
-          setReplyingTo(null);
-        }}
-      />
-    </>
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${infoOpen ? 'hidden md:flex' : 'flex'}`}>
+        {body}
+        <TypingIndicator conversation={conversation} meId={meId} />
+        <Composer
+          key={id}
+          conversationId={id}
+          editing={editing}
+          replyingTo={replyingTo}
+          lastEditable={lastEditable}
+          uploading={uploading}
+          onSend={sendText}
+          onSendFile={sendFile}
+          onStartEdit={setEditing}
+          onSaveEdit={(m, text) => edit(m.id, text)}
+          onCancelEdit={() => {
+            setEditing(null);
+          }}
+          onCancelReply={() => {
+            setReplyingTo(null);
+          }}
+        />
+      </div>
+      {infoOpen ? (
+        <ConversationInfoPanel conversation={conversation} meId={meId} messages={messages} onClose={onCloseInfo} />
+      ) : null}
+    </div>
   );
 }
 

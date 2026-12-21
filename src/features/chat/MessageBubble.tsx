@@ -20,8 +20,11 @@ import { ReactionBar, ReactionPickerButton } from './ReactionBar';
 import { hasMessageActions, type OwnStatus } from './message-state';
 import { useMessageMenuTrigger } from './useMessageMenuTrigger';
 
-const bubbleBase = 'max-w-[min(75%,560px)] rounded-bubble px-3 py-2 text-base';
-const bubbleTone = (mine: boolean) => (mine ? 'bg-bubble-out text-bubble-on-out' : 'bg-bubble-in text-text');
+const bubbleBase = 'max-w-[min(75%,560px)] rounded-bubble px-3.5 py-2 text-base shadow-sm';
+const bubbleTone = (mine: boolean) =>
+  mine
+    ? 'bg-gradient-to-br from-bubble-out to-primary-hover text-bubble-on-out'
+    : 'border border-border/60 bg-bubble-in text-text';
 
 function ReplyQuote({ reply, mine }: { reply: Message | null; mine: boolean }) {
   return (
