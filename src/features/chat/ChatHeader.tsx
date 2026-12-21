@@ -1,7 +1,7 @@
 // client/src/features/chat/ChatHeader.tsx — header phòng chat: ← (mobile), avatar, tên, dòng phụ "{n} thành viên"
 // (GROUP) hoặc "Đang hoạt động" / lần truy cập cuối (DIRECT); nút tìm tin nhắn; nút gọi thoại / video (chỉ DIRECT —
 // server gọi 1-1 theo receiverId; aria-disabled + tooltip khi thiếu HTTPS/WebRTC hoặc vừa bị giới hạn tốc độ).
-import { ArrowLeft, Phone, Search, Video } from 'lucide-react';
+import { ArrowLeft, Info, Phone, Search, Video } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Avatar } from '../../components/ui/Avatar';
 import { vi } from '../../i18n/vi';
@@ -102,16 +102,20 @@ export function roomAvatar(c: Conversation, meId: string): string | null {
 export function ChatHeader({
   conversation,
   onToggleSearch,
+  infoOpen = false,
+  onToggleInfo,
 }: {
   conversation: Conversation;
   onToggleSearch: () => void;
+  infoOpen?: boolean;
+  onToggleInfo?: () => void;
 }) {
   const meId = useAuthStore((s) => s.user?.id ?? '');
   const name = roomName(conversation, meId);
   const peer = conversation.type === 'GROUP' ? undefined : conversation.members.find((m) => m.userId !== meId)?.user;
   const peerId = peer?.id;
   return (
-    <header className="sticky top-0 z-sticky flex items-center gap-3 border-b border-border bg-surface-2 px-2 pb-2 pt-[max(8px,var(--safe-top))] md:px-4">
+    <header className="sticky top-0 z-sticky flex items-center gap-3 border-b border-border bg-surface-2/90 px-2 pb-2 pt-[max(8px,var(--safe-top))] backdrop-blur-md md:px-4">
       <Link
         to="/chats"
         aria-label={vi.chat.backToList}
@@ -139,6 +143,14 @@ export function ChatHeader({
         onClick={onToggleSearch}
       />
       <CallButtons conversation={conversation} meId={meId} />
+      {onToggleInfo ? (
+        <IconButton
+          label={vi.chat.infoPanel.toggle}
+          icon={<Info size={20} aria-hidden="true" />}
+          aria-pressed={infoOpen}
+          onClick={onToggleInfo}
+        />
+      ) : null}
       <RoomMenu conversation={conversation} />
     </header>
   );
