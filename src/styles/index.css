@@ -74,9 +74,13 @@ body {
   unicode-bidi: isolate;
 } /* EC-MSG-003 */
 .chat-wallpaper {
-  background-color: rgb(var(--color-surface));
-  background-image: radial-gradient(rgb(var(--color-text) / 0.06) 1px, transparent 1px);
+  background-color: rgb(245 247 251);
+  background-image: radial-gradient(rgb(var(--color-text) / 0.14) 1.25px, transparent 1.25px);
   background-size: 20px 20px;
+}
+:root[data-theme='dark'] .chat-wallpaper {
+  background-color: rgb(var(--color-surface));
+  background-image: radial-gradient(rgb(var(--color-text) / 0.11) 1.25px, transparent 1.25px);
 }
 .auth-backdrop {
   background-color: rgb(var(--color-surface-2));
