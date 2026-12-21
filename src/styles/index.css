@@ -73,6 +73,17 @@ body {
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
 } /* EC-MSG-003 */
+.chat-wallpaper {
+  background-color: rgb(var(--color-surface));
+  background-image: radial-gradient(rgb(var(--color-text) / 0.06) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.auth-backdrop {
+  background-color: rgb(var(--color-surface-2));
+  background-image:
+    radial-gradient(at 15% 15%, rgb(var(--color-primary) / 0.14) 0px, transparent 48%),
+    radial-gradient(at 85% 85%, rgb(var(--color-primary) / 0.1) 0px, transparent 48%);
+}
 :focus-visible {
   outline: 2px solid rgb(var(--color-primary));
   outline-offset: 2px;
