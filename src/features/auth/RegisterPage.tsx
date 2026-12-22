@@ -30,12 +30,16 @@ export const COUNTER_THRESHOLD = 20;
 
 const INITIAL = { email: '', username: '', displayName: '', password: '', confirm: '' };
 type Field = keyof typeof INITIAL;
-const toRequest = (v: Record<Field, string>) => ({
-  email: v.email.trim(),
-  username: v.username,
-  displayName: v.displayName.trim(),
-  password: v.password,
-});
+const toRequest = (v: Record<Field, string>, otp: string) => {
+  const trimmedOtp = otp.trim();
+  return {
+    email: v.email.trim(),
+    username: v.username,
+    displayName: v.displayName.trim(),
+    password: v.password,
+    ...(trimmedOtp ? { otp: trimmedOtp } : {}),
+  };
+};
 
 const validate = (v: Record<Field, string>) =>
   collectErrors<Field>({
@@ -59,6 +63,38 @@ export function RegisterPage() {
   const retry = useRetryAfter();
   const [formError, setFormError] = useState<string | null>(null);
   const [available, setAvailable] = useState({ username: false, displayName: false });
+  const [otpVisible, setOtpVisible] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = setTimeout(() => {
+      setOtpCooldown((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => {
+      clearTimeout(t);
+    };
+  }, [otpCooldown]);
+
+  const sendOtp = useMutation({
+    mutationFn: (email: string) => authApi.sendOtp(email),
+    onSuccess: (res) => {
+      setOtpVisible(true);
+      setOtpError(null);
+      setOtpCooldown(60);
+      setOtpNotice(res.devOtp ? vi.auth.otpDevHint(res.devOtp) : vi.auth.otpSent);
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'EMAIL_ALREADY_EXISTS') {
+        form.setServerError('email', vi.auth.emailTaken);
+        return;
+      }
+      setOtpError(formErrorMessage(err));
+    },
+  });
 
   const register = useMutation({
     mutationFn: authApi.register,
@@ -79,6 +115,17 @@ export function RegisterPage() {
       }
       if (err instanceof ApiError && err.code === 'DISPLAY_NAME_ALREADY_EXISTS') {
         form.setServerError('displayName', vi.auth.displayNameTaken);
+        return;
+      }
+      if (
+        err instanceof ApiError &&
+        (err.code === 'OTP_REQUIRED' ||
+          err.code === 'OTP_INVALID' ||
+          err.code === 'OTP_EXPIRED' ||
+          err.code === 'OTP_TOO_MANY_ATTEMPTS')
+      ) {
+        setOtpVisible(true);
+        setOtpError(formErrorMessage(err));
         return;
       }
       if (err instanceof ApiError && err.code === 'VALIDATION_ERROR') {
@@ -136,12 +183,29 @@ export function RegisterPage() {
     };
   }, [displayNameVal, register.isPending, setServerError]);
 
+  const onSendOtp = () => {
+    const email = form.values.email.trim();
+    const err = emailError(email);
+    if (err) {
+      form.setServerError('email', err);
+      return;
+    }
+    setOtpError(null);
+    sendOtp.mutate(email);
+  };
+
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (register.isPending || retry.remaining > 0) return;
     setFormError(null);
+    setOtpError(null);
     if (!form.checkAll()) return;
-    register.mutate(toRequest(form.values));
+    if (otp.trim() && !/^\d{6}$/.test(otp.trim())) {
+      setOtpVisible(true);
+      setOtpError(vi.auth.otpInvalidFormat);
+      return;
+    }
+    register.mutate(toRequest(form.values, otp));
   };
 
   const username = form.field('username');
@@ -156,7 +220,49 @@ export function RegisterPage() {
         onSubmit={onSubmit}
         className="flex flex-col gap-4"
       >
-        <TextField label={vi.auth.email} type="email" autoComplete="email" inputMode="email" {...form.field('email')} />
+        <div className="flex flex-col gap-2">
+          <TextField
+            label={vi.auth.email}
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            {...form.field('email')}
+          />
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              loading={sendOtp.isPending}
+              disabled={sendOtp.isPending || otpCooldown > 0}
+              onClick={onSendOtp}
+            >
+              {sendOtp.isPending
+                ? vi.auth.sendingOtp
+                : otpCooldown > 0
+                  ? vi.auth.resendOtp(otpCooldown)
+                  : vi.auth.sendOtp}
+            </Button>
+          </div>
+          {otpNotice ? <p className="text-xs text-success">{otpNotice}</p> : null}
+          {otpVisible ? (
+            <TextField
+              label={vi.auth.otpLabel}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder={vi.auth.otpPlaceholder}
+              value={otp}
+              error={otpError ?? undefined}
+              onChange={(e) => {
+                setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                setOtpError(null);
+              }}
+            />
+          ) : otpError ? (
+            <p role="alert" className="text-xs text-danger">
+              {otpError}
+            </p>
+          ) : null}
+        </div>
         <TextField
           label={vi.auth.username}
           autoComplete="username"
