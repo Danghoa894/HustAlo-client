@@ -129,6 +129,7 @@ export interface RegisterRequest {
   username: string;
   password: string;
   displayName: string;
+  otp?: string;
 }
 
 export interface LoginRequest {
