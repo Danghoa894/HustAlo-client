@@ -88,6 +88,25 @@ body {
     radial-gradient(at 15% 15%, rgb(var(--color-primary) / 0.14) 0px, transparent 48%),
     radial-gradient(at 85% 85%, rgb(var(--color-primary) / 0.1) 0px, transparent 48%);
 }
+/* Thanh cuộn mảnh, bo tròn tương thích Sáng/Tối */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--color-text) / 0.2) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: rgb(var(--color-text) / 0.18);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--color-text) / 0.32);
+}
 :focus-visible {
   outline: 2px solid rgb(var(--color-primary));
   outline-offset: 2px;
