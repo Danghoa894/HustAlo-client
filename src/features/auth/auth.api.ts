@@ -60,4 +60,6 @@ export const authApi = {
     return toUserMe(await http<unknown>('/users/me/avatar', { method: 'POST', body: form }));
   },
   removeAvatar: async (): Promise<UserMe> => toUserMe(await http<unknown>('/users/me/avatar', { method: 'DELETE' })),
+  changePassword: (body: { currentPassword: string; newPassword: string }): Promise<{ changed: boolean }> =>
+    http<{ changed: boolean }>('/auth/change-password', { method: 'POST', body }),
 };
