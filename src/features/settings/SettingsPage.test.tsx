@@ -38,7 +38,7 @@ describe('SettingsPage', () => {
   });
 
   it('section không tồn tại → chuyển về /settings/profile', async () => {
-    renderPage(<SettingsPage />, { path: '/settings/:section', at: '/settings/security' });
+    renderPage(<SettingsPage />, { path: '/settings/:section', at: '/settings/unknown-section' });
     expect(await screen.findByRole('heading', { name: t.settings.sections.profile, level: 2 })).toBeInTheDocument();
   });
 
