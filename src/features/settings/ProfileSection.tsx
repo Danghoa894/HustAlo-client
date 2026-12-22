@@ -71,67 +71,69 @@ function AvatarPicker({ me }: { me: UserMe }) {
   };
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-surface-2/60 shadow-sm">
-      <div aria-hidden="true" className="h-24 bg-gradient-to-r from-primary via-indigo-500 to-violet-600 opacity-90" />
-      <div className="-mt-10 flex flex-wrap items-end justify-between gap-4 px-5 pb-5">
-        <div className="flex items-end gap-4">
-          <div className="rounded-pill bg-surface p-1 shadow-md">
-            <Avatar name={me.displayName} src={me.avatarUrl} size={76} />
+      <div aria-hidden="true" className="h-20 bg-gradient-to-r from-primary via-indigo-500 to-violet-600" />
+      <div className="relative z-10 px-5 pb-5">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex items-end gap-4">
+            <div className="-mt-10 inline-flex shrink-0 rounded-pill bg-surface p-1 shadow-md">
+              <Avatar name={me.displayName} src={me.avatarUrl} size={76} />
+            </div>
+            <div className="pt-2">
+              <p dir="auto" className="text-lg font-bold text-text">
+                {me.displayName}
+              </p>
+              <button
+                type="button"
+                onClick={copyUsername}
+                aria-label={vi.settings.profile.copyUsername}
+                className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-primary"
+              >
+                <span>@{me.username}</span>
+                <Copy size={12} aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <div className="pb-1">
-            <p dir="auto" className="text-lg font-bold text-text">
-              {me.displayName}
-            </p>
-            <button
-              type="button"
-              onClick={copyUsername}
-              aria-label={vi.settings.profile.copyUsername}
-              className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-primary"
-            >
-              <span>@{me.username}</span>
-              <Copy size={12} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={input}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            aria-hidden="true"
-            tabIndex={-1}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (!file) return;
-              if (!file.type.startsWith('image/')) {
-                pushToast('error', vi.settings.profile.avatarNotImage);
-                return;
-              }
-              if (file.size > MAX_IMAGE_SIZE_BYTES) {
-                pushToast('error', vi.settings.profile.avatarTooLarge);
-                return;
-              }
-              upload.mutate(file);
-            }}
-          />
-          <Button variant="secondary" loading={upload.isPending} onClick={() => input.current?.click()}>
-            <Camera size={16} aria-hidden="true" />
-            {vi.settings.profile.changeAvatar}
-          </Button>
-          {me.avatarUrl ? (
-            <Button
-              variant="secondary"
-              loading={remove.isPending}
-              disabled={upload.isPending}
-              onClick={() => {
-                remove.mutate();
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <input
+              ref={input}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                if (!file.type.startsWith('image/')) {
+                  pushToast('error', vi.settings.profile.avatarNotImage);
+                  return;
+                }
+                if (file.size > MAX_IMAGE_SIZE_BYTES) {
+                  pushToast('error', vi.settings.profile.avatarTooLarge);
+                  return;
+                }
+                upload.mutate(file);
               }}
-            >
-              <Trash2 size={16} aria-hidden="true" />
-              {vi.settings.profile.removeAvatar}
+            />
+            <Button variant="secondary" loading={upload.isPending} onClick={() => input.current?.click()}>
+              <Camera size={16} aria-hidden="true" />
+              {vi.settings.profile.changeAvatar}
             </Button>
-          ) : null}
+            {me.avatarUrl ? (
+              <Button
+                variant="secondary"
+                loading={remove.isPending}
+                disabled={upload.isPending}
+                onClick={() => {
+                  remove.mutate();
+                }}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                {vi.settings.profile.removeAvatar}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

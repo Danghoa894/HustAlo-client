@@ -351,11 +351,11 @@ export const vi = {
       },
       accentTitle: 'Màu chủ đạo',
       accents: {
-        blue: 'Xanh HUSTALO',
-        violet: 'Tím Indigo',
-        emerald: 'Xanh Ngọc',
-        rose: 'Hồng Rose',
-        amber: 'Cam Amber',
+        blue: 'Xanh dương',
+        violet: 'Tím',
+        emerald: 'Xanh ngọc',
+        rose: 'Hồng',
+        amber: 'Cam',
       },
       fontSizeTitle: 'Cỡ chữ tin nhắn',
       fontSizes: {
