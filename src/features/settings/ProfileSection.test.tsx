@@ -30,6 +30,9 @@ describe('ProfileSection', () => {
     fetchMock.mockImplementation((input, init) => {
       const url = urlOf(input);
       if (url.endsWith('/users/me') && init?.method === 'PATCH') return patchReply();
+      if (url.endsWith('/users/me/avatar') && init?.method === 'DELETE') {
+        return Promise.resolve(okResponse(rawUser({ avatarUrl: null })));
+      }
       if (url.endsWith('/users/me/avatar')) {
         return Promise.resolve(okResponse(rawUser({ avatarUrl: '/uploads/avatar.png' })));
       }
@@ -124,5 +127,31 @@ describe('ProfileSection', () => {
     fireEvent.change(input, { target: { files: [make()] } });
     expect(useUiStore.getState().toasts.at(-1)?.text).toBe(text);
     expect(fetchMock.mock.calls.some(([u]) => urlOf(u).endsWith('/avatar'))).toBe(false);
+  });
+
+  it('nút Lưu bị disable khi chưa sửa và bật khi đổi tên; bấm Xóa ảnh đại diện gọi DELETE /users/me/avatar', async () => {
+    useAuthStore.setState({ accessToken: 'tok', user: userMe({ avatarUrl: '/uploads/old.png' }), bootstrapped: true });
+    fetchMock.mockImplementation((input, init) => {
+      const url = urlOf(input);
+      if (url.endsWith('/users/me/avatar') && init?.method === 'DELETE') {
+        return Promise.resolve(okResponse(rawUser({ avatarUrl: null })));
+      }
+      if (url.endsWith('/users/me')) return Promise.resolve(okResponse(rawUser({ avatarUrl: '/uploads/old.png' })));
+      return Promise.resolve(errorResponse(404, 'NOT_FOUND'));
+    });
+
+    renderPage(<ProfileSection />, { path: '/settings/profile' });
+    await screen.findByDisplayValue('Alice Nguyễn');
+
+    const saveBtn = screen.getByRole('button', { name: t.common.save });
+    expect(saveBtn).toBeDisabled();
+    fireEvent.change(nameInput(), { target: { value: 'Alice Đổi Tên' } });
+    expect(saveBtn).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: t.settings.profile.removeAvatar }));
+    await waitFor(() => {
+      expect(useAuthStore.getState().user?.avatarUrl).toBeNull();
+    });
+    expect(useUiStore.getState().toasts.at(-1)?.text).toBe(t.settings.profile.avatarRemoved);
   });
 });
