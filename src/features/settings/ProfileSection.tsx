@@ -2,7 +2,7 @@
 // ≤ 10 MB), tên hiển thị (1–50 ký tự) và tên người dùng (3–30 ký tự a–z 0–9 _, server chuyển về chữ thường; trùng →
 // USERNAME_ALREADY_EXISTS) lưu bằng PATCH /users/me các trường đã đổi; email chỉ đọc (server không cho đổi).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera } from 'lucide-react';
+import { Camera, Trash2 } from 'lucide-react';
 import { useMemo, useRef, type FormEvent } from 'react';
 import { Avatar } from '../../components/ui/Avatar';
 import { Button } from '../../components/ui/Button';
@@ -51,8 +51,18 @@ function AvatarPicker({ me }: { me: UserMe }) {
       pushToast('error', formErrorMessage(err));
     },
   });
+  const remove = useMutation({
+    mutationFn: authApi.removeAvatar,
+    onSuccess: (user) => {
+      apply(user);
+      pushToast('success', vi.settings.profile.avatarRemoved);
+    },
+    onError: (err) => {
+      pushToast('error', formErrorMessage(err));
+    },
+  });
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex flex-wrap items-center gap-3">
       <Avatar name={me.displayName} src={me.avatarUrl} size={72} />
       <input
         ref={input}
@@ -80,6 +90,19 @@ function AvatarPicker({ me }: { me: UserMe }) {
         <Camera size={18} aria-hidden="true" />
         {vi.settings.profile.changeAvatar}
       </Button>
+      {me.avatarUrl ? (
+        <Button
+          variant="secondary"
+          loading={remove.isPending}
+          disabled={upload.isPending}
+          onClick={() => {
+            remove.mutate();
+          }}
+        >
+          <Trash2 size={18} aria-hidden="true" />
+          {vi.settings.profile.removeAvatar}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -125,6 +148,7 @@ function ProfileForm({ me }: { me: UserMe }) {
   };
 
   const username = form.field('username');
+  const dirty = Object.keys(toPatch(form.values, me)).length > 0;
   return (
     <form aria-label={vi.settings.sections.profile} noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
       <TextField
@@ -146,7 +170,7 @@ function ProfileForm({ me }: { me: UserMe }) {
       />
       <TextField label={vi.settings.profile.email} value={me.email} readOnly />
       <div>
-        <Button type="submit" loading={save.isPending}>
+        <Button type="submit" loading={save.isPending} disabled={!dirty}>
           {vi.common.save}
         </Button>
       </div>
