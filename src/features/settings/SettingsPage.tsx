@@ -1,10 +1,11 @@
-// client/src/features/settings/SettingsPage.tsx — /settings và /settings/:section (ui_ux_spec.md §2, §3.8).
-// Mobile: /settings chỉ hiện menu, /settings/:section chỉ hiện nội dung (nút ← về /settings).
-// Tablet/desktop: 2 cột menu 280 px + nội dung; /settings hiện Hồ sơ. Section không tồn tại → /settings/profile.
+// client/src/features/settings/SettingsPage.tsx — /settings và /settings/:section (Hồ sơ, Bảo mật, Thông báo, Đã chặn, Giao diện).
 import { ArrowLeft } from 'lucide-react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { vi } from '../../i18n/vi';
+import { BlockedSection } from './BlockedSection';
+import { NotificationsSection } from './NotificationsSection';
 import { ProfileSection } from './ProfileSection';
+import { SecuritySection } from './SecuritySection';
 import { SETTINGS_SECTIONS, SettingsNav, type SettingsSection } from './SettingsNav';
 import { ThemeSection } from './ThemeSection';
 
@@ -22,7 +23,7 @@ export function SettingsPage() {
       >
         <SettingsNav />
       </div>
-      <div className={`${section ? 'block' : 'hidden md:block'} min-w-0 flex-1 overflow-y-auto p-4 md:p-6`}>
+      <div className={`${section ? 'block' : 'hidden md:block'} min-w-0 flex-1 overflow-y-auto p-4 md:p-8`}>
         {section ? (
           <Link
             to="/settings"
@@ -33,6 +34,9 @@ export function SettingsPage() {
           </Link>
         ) : null}
         {active === 'profile' ? <ProfileSection /> : null}
+        {active === 'security' ? <SecuritySection /> : null}
+        {active === 'notifications' ? <NotificationsSection /> : null}
+        {active === 'blocked' ? <BlockedSection /> : null}
         {active === 'theme' ? <ThemeSection /> : null}
       </div>
     </div>

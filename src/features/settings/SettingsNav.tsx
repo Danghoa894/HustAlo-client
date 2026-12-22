@@ -1,8 +1,7 @@
-// client/src/features/settings/SettingsNav.tsx — menu cài đặt, role="navigation" (ui_ux_spec.md §3.8).
-// Hồ sơ, Giao diện (server không có API đổi mật khẩu / quyền riêng tư / thiết bị / danh sách người đã chặn).
-// Đăng xuất: POST /auth/logout { refreshToken } → xóa phiên → /login.
+// client/src/features/settings/SettingsNav.tsx — menu cài đặt 5 mục kèm icon, role="navigation".
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ChevronRight, LogOut } from 'lucide-react';
+import { ArrowLeft, Ban, Bell, ChevronRight, LogOut, Palette, Shield, User } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { vi } from '../../i18n/vi';
@@ -12,8 +11,16 @@ import { useUiStore } from '../../stores/ui.store';
 import { authApi } from '../auth/auth.api';
 import { formErrorMessage } from '../auth/form';
 
-export const SETTINGS_SECTIONS = ['profile', 'theme'] as const;
+export const SETTINGS_SECTIONS = ['profile', 'security', 'notifications', 'blocked', 'theme'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+const SECTION_ICONS: Record<SettingsSection, ReactNode> = {
+  profile: <User size={18} aria-hidden="true" />,
+  security: <Shield size={18} aria-hidden="true" />,
+  notifications: <Bell size={18} aria-hidden="true" />,
+  blocked: <Ban size={18} aria-hidden="true" />,
+  theme: <Palette size={18} aria-hidden="true" />,
+};
 
 export function SettingsNav() {
   const navigate = useNavigate();
@@ -55,24 +62,30 @@ export function SettingsNav() {
             <NavLink
               to={`/settings/${section}`}
               className={({ isActive }) =>
-                `flex min-h-[44px] items-center justify-between rounded-md px-3 text-base ${isActive ? 'bg-surface-3 font-medium' : 'hover:bg-surface-3'}`
+                `flex min-h-[44px] items-center justify-between rounded-xl px-3 text-base transition-colors ${
+                  isActive ? 'bg-primary/12 font-medium text-primary' : 'text-text hover:bg-surface-3'
+                }`
               }
             >
-              {vi.settings.sections[section]}
+              <span className="flex items-center gap-3">
+                {SECTION_ICONS[section]}
+                <span>{vi.settings.sections[section]}</span>
+              </span>
               <ChevronRight size={20} aria-hidden="true" className="text-text-secondary md:hidden" />
             </NavLink>
           </li>
         ))}
       </ul>
-      <div className="mt-4">
+      <div className="mt-5 border-t border-border pt-4">
         <Button
           variant="secondary"
+          fullWidth
           loading={logout.isPending}
           onClick={() => {
             logout.mutate();
           }}
         >
-          <LogOut size={20} aria-hidden="true" />
+          <LogOut size={18} aria-hidden="true" />
           {vi.settings.logout}
         </Button>
       </div>

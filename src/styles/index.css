@@ -73,6 +73,12 @@ body {
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
 } /* EC-MSG-003 */
+:root[data-font-size='sm'] .bubble-text {
+  font-size: 0.875rem;
+}
+:root[data-font-size='lg'] .bubble-text {
+  font-size: 1.125rem;
+}
 .chat-wallpaper {
   background-color: rgb(245 247 251);
   background-image: radial-gradient(rgb(var(--color-text) / 0.14) 1.25px, transparent 1.25px);

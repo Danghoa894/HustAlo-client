@@ -15,6 +15,7 @@ import { idbStorage, memoryStorage, type OutboxStorage } from '../../lib/outbox/
 import { emitFireAndForget, emitWithAck } from '../../lib/socket/emit';
 import { socket } from '../../lib/socket/socket';
 import { createSyncScheduler, watchResume } from '../../lib/socket/sync';
+import { notifyIncomingMessage } from '../../lib/sound/notify-sound';
 import { recordServerTime } from '../../lib/time/server-clock';
 import { useChatStore } from '../../stores/chat.store';
 import { useOutboxStore } from '../../stores/outbox.store';
@@ -156,8 +157,11 @@ export function startChatRuntime({ queryClient, meId, storage }: ChatRuntimeOpti
     touchList(m);
     if (m.senderId === meId) return;
     const ui = useUiStore.getState();
-    if (useChatStore.getState().openConversationId === m.conversationId) {
-      ui.announce(vi.chat.liveNewHere(m.sender.displayName, (previewText(m) ?? '').slice(0, LIVE_PREVIEW_CHARS)));
+    const inCurrentRoom = useChatStore.getState().openConversationId === m.conversationId;
+    const snippet = (previewText(m) ?? '').slice(0, LIVE_PREVIEW_CHARS);
+    notifyIncomingMessage(m.sender.displayName, snippet, inCurrentRoom);
+    if (inCurrentRoom) {
+      ui.announce(vi.chat.liveNewHere(m.sender.displayName, snippet));
     } else {
       ui.announce(vi.chat.liveNewElsewhere(m.sender.displayName));
     }

@@ -17,6 +17,7 @@ export const friendKeys = {
   all: ['friends'] as const,
   list: ['friends', 'list'] as const,
   requests: ['friends', 'requests'] as const,
+  blocked: ['friends', 'blocked'] as const,
   sent: ['friends', 'sent'] as const,
 };
 
@@ -29,6 +30,8 @@ export const friendsApi = {
     (await http<unknown[]>('/friendships')).map((f) => toFriendship(f, meId)),
   requests: async (meId: string): Promise<Friendship[]> =>
     (await http<unknown[]>('/friendships/requests')).map((f) => toFriendship(f, meId)),
+  blocked: async (meId: string): Promise<Friendship[]> =>
+    (await http<unknown[]>('/friendships/blocked')).map((f) => toFriendship(f, meId)),
   send: async (userId: string, meId: string): Promise<Friendship> =>
     toFriendship(await http<unknown>('/friendships/requests', { method: 'POST', body: { userId } }), meId),
   accept: (id: string) => http<unknown>(`/friendships/requests/${rid(id)}/accept`, { method: 'PATCH' }),
@@ -46,6 +49,11 @@ export function useFriends() {
 export function useFriendRequests() {
   const meId = useAuthStore((s) => s.user?.id ?? '');
   return useQuery({ queryKey: friendKeys.requests, queryFn: () => friendsApi.requests(meId), enabled: meId !== '' });
+}
+
+export function useBlockedUsers() {
+  const meId = useAuthStore((s) => s.user?.id ?? '');
+  return useQuery({ queryKey: friendKeys.blocked, queryFn: () => friendsApi.blocked(meId), enabled: meId !== '' });
 }
 
 export function useSentRequests(): SentRequests {
@@ -121,6 +129,7 @@ export function useFriendActions() {
     mutationFn: (userId: string) => friendsApi.unblock(userId),
     onSuccess: () => {
       pushToast('success', vi.friends.unblocked);
+      void refresh();
     },
     onError,
   });

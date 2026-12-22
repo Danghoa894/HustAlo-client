@@ -11,6 +11,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   INVALID_ACCESS_TOKEN: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
   INVALID_REFRESH_TOKEN: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
   INVALID_CREDENTIALS: 'Email hoặc mật khẩu không đúng',
+  INVALID_CURRENT_PASSWORD: 'Mật khẩu hiện tại không đúng',
+  SAME_PASSWORD: 'Mật khẩu mới phải khác mật khẩu hiện tại',
   EMAIL_ALREADY_EXISTS: 'Email này đã được sử dụng',
   USERNAME_ALREADY_EXISTS: 'Tên người dùng đã tồn tại',
   DISPLAY_NAME_ALREADY_EXISTS: 'Tên hiển thị đã tồn tại',
