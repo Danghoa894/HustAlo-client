@@ -23,6 +23,13 @@ export interface AvailabilityResponse {
   displayNameAvailable?: boolean;
 }
 
+export interface SendOtpResponse {
+  sent: boolean;
+  delivered: boolean;
+  expiresInSec: number;
+  devOtp?: string;
+}
+
 export const authApi = {
   checkAvailability: (q: { username?: string; displayName?: string }): Promise<AvailabilityResponse> => {
     const params = new URLSearchParams();
@@ -30,6 +37,10 @@ export const authApi = {
     if (q.displayName) params.set('displayName', q.displayName);
     return http<AvailabilityResponse>(`/auth/check-availability?${params.toString()}`, { auth: false });
   },
+  sendOtp: (email: string): Promise<SendOtpResponse> =>
+    http<SendOtpResponse>('/auth/send-otp', { method: 'POST', body: { email }, auth: false }),
+  verifyOtp: (email: string, code: string): Promise<{ verified: boolean }> =>
+    http<{ verified: boolean }>('/auth/verify-otp', { method: 'POST', body: { email, code }, auth: false }),
   login: async (body: LoginRequest) =>
     toAuth(await http<RawAuth>('/auth/login', { method: 'POST', body, auth: false })),
   register: async (body: RegisterRequest) =>
