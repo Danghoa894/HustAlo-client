@@ -104,3 +104,54 @@ test('DIRECT realtime: tìm → nhắn, đang soạn, đã xem, trả lời, s�
     timeout: 15_000,
   });
 });
+
+test('bảng hành động và cảm xúc của tin nhận được không bị thanh bên / mép màn hình che', async ({
+  browser,
+  request,
+}, testInfo) => {
+  const a = await registerViaApi(request, newUser('Alice'));
+  const b = await registerViaApi(request, newUser('Bob'));
+  const alice = await openParty(browser, a);
+  const bob = await openParty(browser, b);
+  parties.push(alice, bob);
+
+  await alice.page.getByLabel(t.conversations.search).fill(b.username);
+  await alice.page
+    .getByRole('region', { name: t.conversations.sectionUsers })
+    .getByRole('button', { name: new RegExp(b.displayName) })
+    .click();
+  const composer = alice.page.getByLabel(t.chat.composerLabel);
+  const long = 'tin nhắn dài '.repeat(12).trim();
+  for (const text of ['ok', long]) {
+    await composer.fill(text);
+    await composer.press('Enter');
+  }
+  await bob.page.getByRole('link', { name: new RegExp(a.displayName) }).click();
+
+  for (const [name, width, height] of [
+    ['desktop', 1280, 720],
+    ['mobile', 375, 667],
+  ] as const) {
+    await bob.page.setViewportSize({ width, height });
+    for (const [kind, bubble] of [
+      ['ngan', log(bob).getByRole('article').filter({ hasText: 'ok' })],
+      ['dai', log(bob).getByRole('article').filter({ hasText: long })],
+    ] as const) {
+      for (const label of [t.chat.messageActions, t.chat.react]) {
+        await bubble.hover();
+        await bubble.getByRole('button', { name: label }).click();
+        const items = bob.page.getByRole('menu', { name: label }).getByRole('menuitem');
+        await expect(items.first()).toBeFocused();
+        for (const item of await items.all()) {
+          await expect(item).toBeInViewport({ ratio: 1 });
+          await item.click({ trial: true }); // không bị phần tử khác che
+        }
+        await bob.page.screenshot({
+          path: testInfo.outputPath(`${name}-${kind}-${label === t.chat.react ? 'react' : 'menu'}.png`),
+        });
+        await bob.page.keyboard.press('Escape');
+        await expect(items).toHaveCount(0);
+      }
+    }
+  }
+});

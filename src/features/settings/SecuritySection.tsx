@@ -35,9 +35,7 @@ export function SecuritySection() {
     onSuccess: () => {
       pushToast('success', vi.settings.security.changed);
       setFormError(null);
-      form.field('currentPassword').onChange({ target: { value: '' } });
-      form.field('newPassword').onChange({ target: { value: '' } });
-      form.field('confirmNewPassword').onChange({ target: { value: '' } });
+      form.reset();
     },
     onError: (err) => {
       if (err instanceof ApiError && err.code === 'INVALID_CURRENT_PASSWORD') {

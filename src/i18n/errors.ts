@@ -29,6 +29,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   REQUEST_EXISTS: 'Đã có lời mời kết bạn giữa hai bạn.',
   REQUEST_NOT_FOUND: 'Lời mời kết bạn không còn tồn tại.',
   FRIENDSHIP_BLOCKED: 'Không thể kết bạn vì một trong hai người đã chặn người kia.',
+  USER_BLOCKED: 'Không thể nhắn tin hoặc gọi vì một trong hai người đã chặn người kia.',
   BLOCK_NOT_FOUND: 'Bạn chưa chặn người này.',
   // Hội thoại / nhóm
   CONVERSATION_FORBIDDEN: 'Bạn không còn là thành viên của cuộc trò chuyện này.',

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Avatar } from '../../components/ui/Avatar';
 import { Spinner } from '../../components/ui/Spinner';
+import { MOBILE_QUERY } from '../../lib/hooks/useMediaQuery';
 import { vi } from '../../i18n/vi';
 import { useCallStore, type ActiveCall, type CallPeer } from '../../stores/call.store';
 import { AutoplayUnlockButton } from './AutoplayUnlockButton';
@@ -16,7 +17,6 @@ import { RemoteVideo } from './RemoteVideo';
 import { useCallActions } from './useCallController';
 
 const AUTO_HIDE_MS = 4000;
-const MOBILE_QUERY = '(max-width: 767px)';
 
 const isTyping = (el: Element | null) =>
   !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || (el as HTMLElement).isContentEditable);

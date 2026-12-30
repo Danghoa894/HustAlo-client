@@ -1,6 +1,6 @@
 // e2e/fixtures.ts — helper E2E chạy trên hustalo-server thật (cổng 5000, qua proxy Vite 5173).
 // - newUser(): tài khoản mới duy nhất cho mỗi test.
-// - registerViaApi(): POST /auth/register, trả user + refresh token để nạp vào localStorage của trang
+// - registerViaApi(): POST /auth/register, trả user + refresh token (cookie Set-Cookie) để nạp vào context của trang
 //   (client khôi phục phiên bằng POST /auth/refresh như khi tải lại trang).
 // - openParty()/twoUsers(): mỗi người dùng một browser context riêng (micro/camera giả của Chromium).
 // Server giới hạn 30 req/phút cho /auth và 300 req/10 phút cho /api/v1 trên mỗi IP: giữ số người dùng và số lần mở
@@ -14,6 +14,8 @@ import {
   type Page,
   type WebSocket,
 } from '@playwright/test';
+
+const BASE_URL = new URL(process.env.E2E_BASE_URL ?? 'http://localhost:5173');
 
 export interface E2eUser {
   email: string;
@@ -41,7 +43,7 @@ export function newUser(prefix = 'E2E'): E2eUser {
 }
 
 interface AuthBody {
-  data: { user: { id: string }; accessToken: string; refreshToken: string };
+  data: { user: { id: string }; accessToken: string };
 }
 
 /** Lượt /auth (30/phút) cần chừa lại cho các lần mở trang (POST /auth/refresh) sau khi đăng ký. */
@@ -68,7 +70,9 @@ export async function registerViaApi(request: APIRequestContext, user: E2eUser):
   expect(res.status(), `POST /auth/register → ${res.status()}`).toBe(201);
   const body = (await res.json()) as AuthBody;
   if (Number(res.headers()['ratelimit-remaining'] ?? AUTH_RESERVE) < AUTH_RESERVE) await waitReset(res.headers());
-  return { ...user, id: body.data.user.id, accessToken: body.data.accessToken, refreshToken: body.data.refreshToken };
+  const refreshToken = /(?:^|\n)hustalo_rt=([^;]+)/.exec(res.headers()['set-cookie'] ?? '')?.[1];
+  if (!refreshToken) throw new Error('POST /auth/register không đặt cookie hustalo_rt');
+  return { ...user, id: body.data.user.id, accessToken: body.data.accessToken, refreshToken };
 }
 
 /** Gọi REST bằng access token của `user` (chuẩn bị dữ liệu nhanh, không qua UI). */
@@ -127,14 +131,22 @@ function recordCallEvents(page: Page): string[] {
 /** Mở trang `path` cho `user` trong context mới, đã đăng nhập (refresh token nạp trước khi trang chạy). */
 export async function openParty(browser: Browser, user: RegisteredUser, path = '/chats'): Promise<Party> {
   const ctx = await browser.newContext({ permissions: ['camera', 'microphone'] });
-  // Chỉ nạp khi chưa có: refresh token xoay vòng sau mỗi lần dùng, ghi đè bằng token cũ sẽ làm hỏng lần tải lại sau.
-  // Khóa trùng với src/lib/api/token-storage.ts (refresh token của server trả trong body, client tự giữ).
-  await ctx.addInitScript(
-    ({ key, token }) => {
-      if (!localStorage.getItem(key)) localStorage.setItem(key, token);
+  // Cookie giống server đặt khi đăng nhập (hustalo-server src/utils/refresh-cookie.ts); server xoay nó sau mỗi lần dùng.
+  await ctx.addCookies([
+    {
+      name: 'hustalo_rt',
+      value: user.refreshToken,
+      domain: BASE_URL.hostname,
+      path: '/api/v1/auth',
+      httpOnly: true,
+      secure: BASE_URL.protocol === 'https:',
+      sameSite: 'Strict',
     },
-    { key: 'hustalo.refreshToken', token: user.refreshToken },
-  );
+  ]);
+  // Cờ đã đăng nhập, khóa trùng với src/lib/api/token-storage.ts.
+  await ctx.addInitScript(() => {
+    localStorage.setItem('hustalo.session', '1');
+  });
   const page = await ctx.newPage();
   const callEvents = recordCallEvents(page);
   const connected = waitForSocketConnected(page);

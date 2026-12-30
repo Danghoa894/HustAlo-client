@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorMessage } from '../../i18n/errors';
 import { vi as t } from '../../i18n/vi';
 import { useAuthStore } from '../../stores/auth.store';
-import { readRefreshToken } from '../../lib/api/token-storage';
+import { hasSession } from '../../lib/api/token-storage';
 import { calledPath, errorResponse, fakeJwt, okResponse, rawAuth, requestBody } from '../../test/fixtures';
 import { currentPath, renderPage } from '../../test/render';
 import { LoginPage } from './LoginPage';
@@ -30,7 +30,7 @@ describe('LoginPage', () => {
     localStorage.clear();
   });
 
-  it('đăng nhập thành công → POST /auth/login {email đã trim, password}, lưu phiên + refresh token, tới next hợp lệ', async () => {
+  it('đăng nhập thành công → POST /auth/login {email đã trim, password}, lưu phiên, tới next hợp lệ', async () => {
     const token = fakeJwt();
     fetchMock.mockResolvedValueOnce(okResponse(rawAuth(token)));
     renderPage(<LoginPage />, { path: '/login', at: '/login?next=%2Fsettings%2Fprofile' });
@@ -43,7 +43,7 @@ describe('LoginPage', () => {
     expect(requestBody(fetchMock, 0)).toEqual({ email: 'alice@hustalo.local', password: 'Secret123' });
     expect(useAuthStore.getState().accessToken).toBe(token);
     expect(useAuthStore.getState().user?.id).toBe('6720a1b2c3d4e5f601234561');
-    expect(readRefreshToken()).toBe('refresh-1');
+    expect(hasSession()).toBe(true);
   });
 
   it('next độc hại bị bỏ qua → /chats', async () => {

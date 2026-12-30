@@ -112,6 +112,7 @@ describe('outbox (FR-CHAT-006)', () => {
 
   it.each([
     ['TC-MSG-011', 'INVALID_REPLY'],
+    ['chặn', 'USER_BLOCKED'],
     ['TC-MSG-010', 'CONVERSATION_FORBIDDEN'],
     ['TC-MSG-006', 'VALIDATION_ERROR'],
   ] as const)(

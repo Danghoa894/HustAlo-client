@@ -116,12 +116,11 @@ export interface UserMe extends UserPublic {
 export interface AuthResponse {
   user: UserMe;
   accessToken: string;
-  refreshToken: string;
 }
 
-export interface TokenPair {
+/** POST /auth/refresh: refresh token mới nằm trong Set-Cookie. */
+export interface RefreshResponse {
   accessToken: string;
-  refreshToken: string;
 }
 
 export interface RegisterRequest {

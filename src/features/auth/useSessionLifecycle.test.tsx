@@ -37,7 +37,7 @@ function mount(path = '/chats') {
 const login = (sub = 'a', ttlMs = 15 * 60_000): string => {
   const token = fakeJwt(ttlMs, sub);
   act(() => {
-    useAuthStore.getState().setSession({ accessToken: token, refreshToken: `r-${sub}` });
+    useAuthStore.getState().setSession({ accessToken: token });
   });
   return token;
 };
@@ -88,7 +88,7 @@ describe('features/auth/useSessionLifecycle', () => {
 
   it('TC-AUTH-002 connect_error INVALID_ACCESS_TOKEN → refresh rồi connect lại với token mới', async () => {
     refreshMock.mockImplementation(() => {
-      useAuthStore.getState().setSession({ accessToken: fakeJwt(15 * 60_000, 'fresh'), refreshToken: 'r2' });
+      useAuthStore.getState().setSession({ accessToken: fakeJwt(15 * 60_000, 'fresh') });
       return Promise.resolve('fresh');
     });
     mount();

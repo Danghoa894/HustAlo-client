@@ -292,6 +292,7 @@ export const vi = {
       RATE_LIMITED: 'Bạn thao tác quá nhanh, vui lòng thử lại sau',
       SERVICE_UNAVAILABLE: 'Không thể thực hiện cuộc gọi lúc này',
       INVALID_TARGET: 'Không thể tự gọi cho chính mình',
+      USER_BLOCKED: 'Không thể gọi vì một trong hai người đã chặn người kia',
       SOCKET_ERROR: 'Không thể thực hiện cuộc gọi lúc này',
     },
     missedFrom: (name: string) => `Cuộc gọi nhỡ từ ${name}`,
@@ -328,7 +329,8 @@ export const vi = {
     accepted: 'Đã trở thành bạn bè',
     incoming: 'Bạn có lời mời kết bạn mới',
     acceptedByOther: 'Lời mời kết bạn của bạn đã được chấp nhận',
-    confirmBlock: (name: string) => `Chặn ${name}? Hai bạn sẽ không thể kết bạn cho tới khi bỏ chặn.`,
+    confirmBlock: (name: string) =>
+      `Chặn ${name}? Hai bạn sẽ không thể kết bạn, nhắn tin riêng hoặc gọi cho nhau tới khi bỏ chặn.`,
     blocked: 'Đã chặn người dùng',
     unblocked: 'Đã bỏ chặn người dùng',
   },
@@ -387,7 +389,7 @@ export const vi = {
     },
     blocked: {
       title: 'Danh sách đã chặn',
-      hint: 'Những người dùng bạn đã chặn sẽ không thể gửi lời mời kết bạn cho bạn.',
+      hint: 'Những người dùng bạn đã chặn sẽ không thể kết bạn, nhắn tin riêng hoặc gọi cho bạn.',
       empty: 'Bạn chưa chặn người dùng nào.',
       loadError: 'Không tải được danh sách đã chặn.',
       unblock: 'Bỏ chặn',

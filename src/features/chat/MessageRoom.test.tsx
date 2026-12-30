@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { errorMessage } from '../../i18n/errors';
 import { vi as t } from '../../i18n/vi';
 import { EVENTS, MESSAGE_MAX_LENGTH, type Conversation, type Message } from '../../lib/api/contract';
 import { useAuthStore } from '../../stores/auth.store';
@@ -231,6 +232,30 @@ describe('Phòng chat', () => {
       });
     });
     expect(await screen.findByText(t.chat.revoked)).toBeInTheDocument();
+  });
+
+  it('ACK USER_BLOCKED → báo lý do, không tự gửi lại; "Thử lại" (sau khi bỏ chặn) gửi được', async () => {
+    let blocked = true;
+    emitMock.mockImplementation((event) =>
+      Promise.resolve(
+        event === EVENTS.MESSAGE_SEND && blocked
+          ? { ok: false, error: { code: 'USER_BLOCKED', message: '' } }
+          : { ok: true },
+      ),
+    );
+    open();
+    const box = await composer();
+    fireEvent.change(box, { target: { value: 'hello' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText(errorMessage('USER_BLOCKED'))).toBeInTheDocument();
+    const sends = () => emitMock.mock.calls.filter(([e]) => e === EVENTS.MESSAGE_SEND).length;
+    expect(sends()).toBe(1);
+    blocked = false;
+    fireEvent.click(screen.getByRole('button', { name: t.chat.retry }));
+    await waitFor(() => {
+      expect(sends()).toBe(2);
+    });
+    expect(screen.queryByText(errorMessage('USER_BLOCKED'))).toBeNull();
   });
 
   it('ACK CONVERSATION_FORBIDDEN → FAILED chỉ có "Xóa"; ACK RATE_LIMITED → vẫn chờ gửi lại', async () => {

@@ -58,6 +58,25 @@ describe('ChatRoomPane', () => {
 
   const open = (id: string) => renderPage(<ChatRoomPane />, { path: '/chats/:conversationId', at: `/chats/${id}` });
 
+  it('mobile: tìm tin và thông tin hội thoại nằm trong menu ⋯, không chiếm chỗ của tên', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q.includes('max-width'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    fetchMock.mockImplementation(serveGroup);
+    open(CONV);
+    const menu = await screen.findByRole('button', { name: t.chat.roomOptions });
+    expect(screen.queryByRole('button', { name: t.chat.searchMessages })).toBeNull();
+    expect(screen.queryByRole('button', { name: t.chat.infoPanel.toggle })).toBeNull();
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole('menuitem', { name: t.chat.searchMessages }));
+    expect(screen.getByPlaceholderText(t.chat.searchMessages)).toBeInTheDocument();
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByRole('menuitem', { name: t.chat.infoPanel.toggle }));
+    expect(screen.getByRole('heading', { name: t.chat.infoPanel.title })).toBeInTheDocument();
+  });
+
   it('TC-SEC-001 id không khớp ^[a-f0-9]{24}$ → "Không tìm thấy cuộc trò chuyện", không gọi API', () => {
     open('abc');
     expect(screen.getByRole('heading', { name: t.chat.roomNotFound })).toBeInTheDocument();

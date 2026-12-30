@@ -6,6 +6,8 @@
 import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { IconButton } from './IconButton';
+import { Popover } from './Popover';
+import type { PopoverAlign } from './popover-position';
 
 export interface MenuItem {
   label: string;
@@ -16,11 +18,13 @@ export interface MenuItem {
 export interface MenuProps {
   label: string;
   items: MenuItem[];
+  /** Mép menu căn theo nút: `end` (mặc định, nút ở bên phải) hoặc `start` (nút ở bên trái, vd. tin nhận được). */
+  align?: PopoverAlign;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
-export function Menu({ label, items, open: controlledOpen, onOpenChange }: MenuProps) {
+export function Menu({ label, items, align = 'end', open: controlledOpen, onOpenChange }: MenuProps) {
   const [innerOpen, setInnerOpen] = useState(false);
   const open = controlledOpen ?? innerOpen;
   const setOpen = (next: boolean) => {
@@ -28,7 +32,7 @@ export function Menu({ label, items, open: controlledOpen, onOpenChange }: MenuP
     onOpenChange?.(next);
   };
   const menuId = useId();
-  const rootRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Listener ngoài (effect) luôn gọi bản setOpen mới nhất (controlled/uncontrolled) mà không đăng ký lại.
   const closeRef = useRef(setOpen);
@@ -36,9 +40,10 @@ export function Menu({ label, items, open: controlledOpen, onOpenChange }: MenuP
 
   useEffect(() => {
     if (!open) return;
-    rootRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    popoverRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
     const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) closeRef.current(false);
+      const target = e.target as Node;
+      if (!popoverRef.current?.contains(target) && !triggerRef.current?.contains(target)) closeRef.current(false);
     };
     document.addEventListener('pointerdown', onDown);
     return () => {
@@ -57,6 +62,8 @@ export function Menu({ label, items, open: controlledOpen, onOpenChange }: MenuP
     if (e.key === 'Escape') {
       e.preventDefault();
       close();
+    } else if (e.key === 'Tab') {
+      close(); // menu nằm ở portal: trả focus về nút để Tab đi tiếp từ đó
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const next = e.key === 'ArrowDown' ? (i + 1) % list.length : (i - 1 + list.length) % list.length;
@@ -66,7 +73,7 @@ export function Menu({ label, items, open: controlledOpen, onOpenChange }: MenuP
 
   if (items.length === 0) return null;
   return (
-    <div ref={rootRef} className="relative">
+    <div>
       <IconButton
         ref={triggerRef}
         label={label}
@@ -79,29 +86,31 @@ export function Menu({ label, items, open: controlledOpen, onOpenChange }: MenuP
         }}
       />
       {open ? (
-        <ul
-          id={menuId}
-          role="menu"
-          aria-label={label}
-          onKeyDown={onKeyDown}
-          className="absolute right-0 top-full z-dropdown mt-1 min-w-[220px] rounded-md border border-border bg-surface py-1 shadow-md"
-        >
-          {items.map((item) => (
-            <li key={item.label} role="none">
-              <button
-                type="button"
-                role="menuitem"
-                className={`flex min-h-[44px] w-full items-center px-4 text-left text-base hover:bg-surface-3 focus:bg-surface-3 ${item.danger ? 'text-danger' : 'text-text'}`}
-                onClick={() => {
-                  setOpen(false);
-                  item.onSelect();
-                }}
-              >
-                {item.label}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <Popover anchorRef={triggerRef} popoverRef={popoverRef} align={align}>
+          <ul
+            id={menuId}
+            role="menu"
+            aria-label={label}
+            onKeyDown={onKeyDown}
+            className="min-w-[220px] rounded-md border border-border bg-surface py-1 shadow-md"
+          >
+            {items.map((item) => (
+              <li key={item.label} role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`flex min-h-[44px] w-full items-center px-4 text-left text-base hover:bg-surface-3 focus:bg-surface-3 ${item.danger ? 'text-danger' : 'text-text'}`}
+                  onClick={() => {
+                    setOpen(false);
+                    item.onSelect();
+                  }}
+                >
+                  {item.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Popover>
       ) : null}
     </div>
   );

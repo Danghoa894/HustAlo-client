@@ -28,7 +28,6 @@ export const fakeJwt = (ttlMs = 15 * 60_000, sub = userMe().id): string => {
 
 export const authResponse = (ttlMs = 15 * 60_000): AuthResponse => ({
   accessToken: fakeJwt(ttlMs),
-  refreshToken: 'refresh-1',
   user: userMe(),
 });
 
@@ -42,7 +41,6 @@ export const rawUser = (over: Partial<UserMe> = {}) => {
 export const rawAuth = (accessToken = fakeJwt(), over: Partial<UserMe> = {}) => ({
   user: rawUser(over),
   accessToken,
-  refreshToken: 'refresh-1',
 });
 
 /** Body JSON thành công của server: { success: true, data }. */

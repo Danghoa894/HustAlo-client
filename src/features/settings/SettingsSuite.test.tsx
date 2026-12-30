@@ -43,6 +43,15 @@ describe('Settings suite (Bảo mật, Thông báo, Đã chặn, Màu chủ đ�
       expect(useUiStore.getState().toasts[0]).toMatchObject({ tone: 'success', text: t.settings.security.changed });
     });
     expect(requestBody(fetchMock, 0)).toEqual({ currentPassword: 'OldPass123', newPassword: 'NewPass456' });
+    // Form trở về trạng thái ban đầu: ô trống nhưng không báo lỗi "bắt buộc".
+    for (const label of [
+      t.settings.security.currentPassword,
+      t.settings.security.newPassword,
+      t.settings.security.confirmNewPassword,
+    ]) {
+      expect(screen.getByLabelText(label)).toHaveValue('');
+    }
+    expect(screen.queryByText(t.common.required)).toBeNull();
   });
 
   it('NotificationsSection lưu bật/tắt âm thanh vào localStorage', () => {

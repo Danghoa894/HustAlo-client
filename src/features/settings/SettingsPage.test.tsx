@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
-import { readRefreshToken, writeRefreshToken } from '../../lib/api/token-storage';
+import { hasSession, markSession } from '../../lib/api/token-storage';
 import { useAuthStore } from '../../stores/auth.store';
 import { useUiStore } from '../../stores/ui.store';
 import { calledPath, okResponse, rawUser, requestBody, urlOf, userMe } from '../../test/fixtures';
@@ -16,7 +16,7 @@ describe('SettingsPage', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
     useAuthStore.setState({ accessToken: 'tok', user: userMe(), bootstrapped: true, sessionEnded: null });
-    writeRefreshToken('refresh-9');
+    markSession(true);
     useUiStore.setState({ toasts: [] });
     logoutReply = () => Promise.resolve(okResponse(undefined));
     fetchMock.mockImplementation((input) =>
@@ -42,17 +42,17 @@ describe('SettingsPage', () => {
     expect(await screen.findByRole('heading', { name: t.settings.sections.profile, level: 2 })).toBeInTheDocument();
   });
 
-  it('đăng xuất → POST /auth/logout { refreshToken }, xóa phiên + refresh token, về /login', async () => {
+  it('đăng xuất → POST /auth/logout (refresh token trong cookie), xóa phiên, về /login', async () => {
     renderPage(<SettingsPage />, { path: '/settings/:section', at: '/settings/profile' });
     fireEvent.click(screen.getByRole('button', { name: t.settings.logout }));
     await waitFor(() => {
       expect(currentPath()).toBe('/login');
     });
     expect(calledPath(fetchMock, logoutCall())).toBe('/auth/logout');
-    expect(requestBody(fetchMock, logoutCall())).toEqual({ refreshToken: 'refresh-9' });
+    expect(requestBody(fetchMock, logoutCall())).toBeUndefined();
     expect(useAuthStore.getState().accessToken).toBeNull();
     expect(useAuthStore.getState().sessionEnded).toBeNull();
-    expect(readRefreshToken()).toBeNull();
+    expect(hasSession()).toBe(false);
   });
 
   it('đăng xuất lỗi mạng → toast lỗi, giữ phiên (refresh token chưa bị thu hồi)', async () => {

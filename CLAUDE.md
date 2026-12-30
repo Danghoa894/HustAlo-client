@@ -12,8 +12,8 @@
 ## Hợp đồng chính với hustalo-server
 - REST `/api/v1`: thành công `{ success: true, data }`; lỗi `{ success: false, error: { code, message, details } }`.
   429 của express-rate-limit là text thuần + header `RateLimit-Reset`.
-- Auth: access token JWT (15 phút) chỉ ở RAM; refresh token xoay vòng, gửi trong body `/auth/refresh`, `/auth/logout`,
-  client giữ trong localStorage (`src/lib/api/token-storage.ts`). Socket handshake `auth.token`.
+- Auth: access token JWT (15 phút) chỉ ở RAM; refresh token xoay vòng trong cookie `HttpOnly` (`hustalo_rt`,
+  path `/api/v1/auth`), JavaScript không đọc được; localStorage chỉ giữ cờ đã đăng nhập (`src/lib/api/token-storage.ts`). Socket handshake `auth.token`.
 - Lịch sử tin nhắn phân trang bằng `cursor` (`meta.nextCursor`), không dùng `skip`.
 - Cuộc gọi: `call:invite/accept/reject/busy/end` có ACK; `call:offer/answer/ice` gửi thẳng tới `targetUserId`;
   server tự kết thúc cuộc gọi không trả lời sau 30 s (`call:end` status `MISSED`).

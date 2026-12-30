@@ -70,6 +70,7 @@ export function MessageActions({ message, meId, onEdit, onRecall, onReply, open,
         <Menu
           label={vi.chat.messageActions}
           items={items}
+          align={message.senderId === meId ? 'end' : 'start'}
           {...(open !== undefined ? { open } : {})}
           {...(onOpenChange ? { onOpenChange } : {})}
         />

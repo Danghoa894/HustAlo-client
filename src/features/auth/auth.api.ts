@@ -2,20 +2,17 @@
 import type { AuthResponse, LoginRequest, RegisterRequest, UpdateMeRequest, UserMe } from '../../lib/api/contract';
 import { http } from '../../lib/api/http';
 import { toUserMe } from '../../lib/api/mappers';
-import { readRefreshToken } from '../../lib/api/token-storage';
 
 export const ME_QUERY_KEY = ['me'] as const;
 
 interface RawAuth {
   user: unknown;
   accessToken: string;
-  refreshToken: string;
 }
 
 const toAuth = (r: RawAuth): AuthResponse => ({
   user: toUserMe(r.user),
   accessToken: r.accessToken,
-  refreshToken: r.refreshToken,
 });
 
 export interface AvailabilityResponse {
@@ -45,11 +42,8 @@ export const authApi = {
     toAuth(await http<RawAuth>('/auth/login', { method: 'POST', body, auth: false })),
   register: async (body: RegisterRequest) =>
     toAuth(await http<RawAuth>('/auth/register', { method: 'POST', body, auth: false })),
-  /** Xóa session của refresh token hiện tại ở server (auth.service.ts logout). */
-  logout: async () => {
-    const refreshToken = readRefreshToken();
-    if (refreshToken) await http<undefined>('/auth/logout', { method: 'POST', auth: false, body: { refreshToken } });
-  },
+  /** Server xóa session của refresh token trong cookie và xóa luôn cookie. */
+  logout: () => http<undefined>('/auth/logout', { method: 'POST', auth: false }),
   me: async (): Promise<UserMe> => toUserMe(await http<unknown>('/users/me')),
   updateMe: async (body: UpdateMeRequest): Promise<UserMe> =>
     toUserMe(await http<unknown>('/users/me', { method: 'PATCH', body })),

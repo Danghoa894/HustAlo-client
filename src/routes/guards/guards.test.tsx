@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { vi as t } from '../../i18n/vi';
 import { resetRefreshStateForTest } from '../../lib/api/refresh';
 import { useAuthStore } from '../../stores/auth.store';
-import { writeRefreshToken } from '../../lib/api/token-storage';
+import { markSession } from '../../lib/api/token-storage';
 import { errorResponse, fakeJwt, okResponse, userMe } from '../../test/fixtures';
 import { RedirectIfAuthed } from './RedirectIfAuthed';
 import { RequireAuth } from './RequireAuth';
@@ -74,10 +74,10 @@ describe('route guard (ui_ux_spec.md §2)', () => {
 
   it('TC-AC-007 RequireAuth khi khởi động (reload): Spinner "Đang tải…" → /auth/refresh → /users/me → render', async () => {
     useAuthStore.setState({ bootstrapped: false, user: null });
-    writeRefreshToken('r');
+    markSession(true);
     const boot = fakeJwt();
     fetchMock
-      .mockResolvedValueOnce(okResponse({ accessToken: boot, refreshToken: 'r2' }))
+      .mockResolvedValueOnce(okResponse({ accessToken: boot }))
       .mockResolvedValueOnce(okResponse({ ...userMe(), _id: userMe().id }));
     expect(renderAt('/chats')).toBeNull();
     expect(screen.getByText(t.app.loading)).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe('route guard (ui_ux_spec.md §2)', () => {
 
   it('RequireAuth khi khởi động, refresh 401 → /login?next=', async () => {
     useAuthStore.setState({ bootstrapped: false });
-    writeRefreshToken('r');
+    markSession(true);
     fetchMock.mockResolvedValueOnce(errorResponse(401, 'INVALID_REFRESH_TOKEN'));
     renderAt('/chats/abc');
     await waitFor(() => {

@@ -6,6 +6,7 @@
 import { AlertCircle, FileText, Image as ImageIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Avatar } from '../../components/ui/Avatar';
+import { errorMessage } from '../../i18n/errors';
 import { vi } from '../../i18n/vi';
 import type { Message } from '../../lib/api/contract';
 import { PERMANENT_ERRORS } from '../../lib/outbox/outbox';
@@ -158,7 +159,8 @@ export function PendingBubble({
   onRemove: () => void;
 }) {
   const failed = item.status === 'FAILED';
-  const canRetry = failed && (item.error === null || !PERMANENT_ERRORS.has(item.error));
+  const canRetry =
+    failed && (item.error === null || item.error === 'USER_BLOCKED' || !PERMANENT_ERRORS.has(item.error));
   return (
     <div className="mt-2 flex flex-row-reverse items-end gap-2 px-4">
       <div
@@ -204,6 +206,9 @@ export function PendingBubble({
         </span>
         {item.error === 'CONVERSATION_FORBIDDEN' ? (
           <span className="px-1 text-xs text-danger">{vi.chat.failedNotMember}</span>
+        ) : null}
+        {item.error === 'USER_BLOCKED' ? (
+          <span className="px-1 text-xs text-danger">{errorMessage(item.error)}</span>
         ) : null}
       </div>
     </div>

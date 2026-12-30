@@ -18,6 +18,7 @@ export const PERMANENT_ERRORS: ReadonlySet<ErrorCode> = new Set([
   'VALIDATION_ERROR',
   'SOCKET_ERROR', // ZodError của socketMessageSchema không có code → server trả SOCKET_ERROR
   'CONVERSATION_FORBIDDEN',
+  'USER_BLOCKED', // vẫn cho bấm "Thử lại" sau khi bỏ chặn (PendingBubble)
   'INVALID_REPLY',
   'INVALID_ID',
   'DUPLICATE_VALUE',

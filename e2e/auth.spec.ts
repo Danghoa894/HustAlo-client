@@ -23,10 +23,19 @@ test('đăng ký → /chats; tải lại vẫn đăng nhập; đổi tên + ản
   await expect(page).toHaveURL(/\/chats$/);
   await expect(page.getByText(t.conversations.empty)).toBeVisible();
 
-  // Tải lại: access token chỉ ở RAM → client dùng refresh token để khôi phục phiên.
+  // Refresh token chỉ nằm trong cookie HttpOnly: JavaScript của trang và localStorage không thấy.
+  const refreshCookie = async () => (await page.context().cookies()).find((c) => c.name === 'hustalo_rt');
+  const first = await refreshCookie();
+  expect(first).toMatchObject({ httpOnly: true, sameSite: 'Strict', path: '/api/v1/auth' });
+  const visible = await page.evaluate(() => document.cookie + JSON.stringify(localStorage));
+  expect(visible).not.toContain(first?.value);
+
+  // Tải lại: access token chỉ ở RAM → client dùng refresh token để khôi phục phiên, server xoay cookie.
   await page.reload();
   await expect(page).toHaveURL(/\/chats$/);
   await expect(page.getByText(t.conversations.empty)).toBeVisible();
+
+  expect((await refreshCookie())?.value).not.toBe(first?.value);
 
   // Hồ sơ: GET /users/me → PATCH /users/me.
   await page.getByRole('button', { name: t.conversations.settings }).click();
@@ -46,6 +55,7 @@ test('đăng ký → /chats; tải lại vẫn đăng nhập; đổi tên + ản
 
   await page.getByRole('button', { name: t.settings.logout }).click();
   await expect(page).toHaveURL(/\/login/);
+  expect(await refreshCookie()).toBeUndefined();
 
   await page.getByLabel(t.auth.email).fill(u.email);
   await page.getByLabel(t.auth.password, { exact: true }).fill('SaiMatKhau123');

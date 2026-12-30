@@ -36,7 +36,7 @@ describe('lib/api/http', () => {
   it('auth:false không gắn Bearer; body JSON có Content-Type', async () => {
     useAuthStore.setState({ accessToken: 'tok-123' });
     fetchMock.mockResolvedValueOnce(json(200, { success: true }));
-    await http('/auth/logout', { method: 'POST', auth: false, body: { refreshToken: 'r' } });
+    await http('/auth/login', { method: 'POST', auth: false, body: { email: 'a@b.vn' } });
     expect(headersOf(0).get('Authorization')).toBeNull();
     expect(headersOf(0).get('Content-Type')).toBe('application/json');
   });

@@ -2,6 +2,7 @@
 // trưởng nhóm thêm thành viên.
 import { expect, test } from '@playwright/test';
 import { io } from 'socket.io-client';
+import { errorMessage } from '../src/i18n/errors';
 import { vi as t } from '../src/i18n/vi';
 import { api, newUser, openParty, registerViaApi, type Party, type RegisteredUser } from './fixtures';
 
@@ -92,9 +93,28 @@ test('lịch sử 2 trang, tìm tin, gửi tệp, mất mạng rồi gửi lại
   await alice.page.getByRole('menuitem', { name: t.chat.block, exact: true }).click();
   await alice.page.getByRole('button', { name: t.chat.block, exact: true }).click();
   await expect(alice.page.getByText(t.friends.blocked)).toBeVisible();
+  // Đang chặn: Bob không gửi được tin và không gọi được; Alice không nhận gì.
+  await bob.page.getByLabel(t.chat.composerLabel).fill('tin lúc bị chặn');
+  await bob.page.getByLabel(t.chat.composerLabel).press('Enter');
+  await expect(bob.page.getByText(errorMessage('USER_BLOCKED'))).toBeVisible();
+  await bob.page.getByRole('button', { name: t.calls.callVoice(a.displayName) }).click();
+  await expect(bob.page.getByText(t.calls.inviteError.USER_BLOCKED).first()).toBeVisible();
+  await expect(log(alice).getByText('tin lúc bị chặn')).toHaveCount(0);
+  expect(alice.callEvents).toEqual([]);
   await menu.click();
   await alice.page.getByRole('menuitem', { name: t.chat.unblock }).click();
   await expect(alice.page.getByText(t.friends.unblocked)).toBeVisible();
+  // Bỏ chặn: "Thử lại" gửi được tin cũ.
+  await bob.page.getByRole('button', { name: t.chat.retry }).click();
+  await expect(log(alice).getByText('tin lúc bị chặn')).toHaveCount(1);
+
+  // Điện thoại 390 px: tên người chat 1-1 không bị các nút che; tìm tin nằm trong menu ⋯.
+  await bob.page.setViewportSize({ width: 390, height: 844 });
+  const title = bob.page.getByRole('heading', { name: a.displayName });
+  await expect.poll(async () => (await title.boundingBox())?.width ?? 0).toBeGreaterThan(110);
+  await bob.page.getByRole('button', { name: t.chat.roomOptions, exact: true }).click();
+  await bob.page.getByRole('menuitem', { name: t.chat.searchMessages }).click();
+  await expect(bob.page.getByPlaceholder(t.chat.searchMessages)).toBeVisible();
 });
 
 test('trưởng nhóm thêm thành viên → người mới nhận tin của nhóm', async ({ browser, request }) => {

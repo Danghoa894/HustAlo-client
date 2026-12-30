@@ -1,15 +1,14 @@
-// client/src/stores/auth.store.ts — access token CHỈ trong RAM, user, expiresAt (JWT exp). Refresh token do
-// lib/api/token-storage.ts giữ (server trả trong body). `bootstrapped`: đã thử khôi phục phiên lúc khởi động.
+// client/src/stores/auth.store.ts — access token CHỈ trong RAM, user, expiresAt (JWT exp). Refresh token nằm
+// trong cookie HttpOnly; lib/api/token-storage.ts chỉ giữ cờ đã đăng nhập. `bootstrapped`: đã thử khôi phục phiên lúc khởi động.
 // `sessionEnded`: phiên hết hạn ngoài ý muốn → SessionModal.
 import type { UserMe } from '../lib/api/contract';
-import { jwtExpiresAt, writeRefreshToken } from '../lib/api/token-storage';
+import { jwtExpiresAt, markSession } from '../lib/api/token-storage';
 import { create } from 'zustand';
 
 export type SessionEndReason = 'EXPIRED';
 
 export interface SessionInput {
   accessToken: string;
-  refreshToken: string;
   user?: UserMe;
 }
 
@@ -40,7 +39,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   sessionEnded: null,
   signedOut: false,
   setSession: (s) => {
-    writeRefreshToken(s.refreshToken);
+    markSession(true);
     set((prev) => ({
       accessToken: s.accessToken,
       expiresAt: jwtExpiresAt(s.accessToken),
@@ -54,15 +53,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ user });
   },
   clearSession: () => {
-    writeRefreshToken(null);
+    markSession(false);
     set({ ...EMPTY, bootstrapped: true });
   },
   signOut: () => {
-    writeRefreshToken(null);
+    markSession(false);
     set({ ...EMPTY, bootstrapped: true, signedOut: true });
   },
   endSession: (reason) => {
-    writeRefreshToken(null);
+    markSession(false);
     set({ ...EMPTY, bootstrapped: true, sessionEnded: reason });
   },
   dismissSessionEnded: () => {

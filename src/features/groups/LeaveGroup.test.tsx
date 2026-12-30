@@ -72,7 +72,6 @@ describe('RoomMenu — Rời nhóm', () => {
 
     useAuthStore.getState().setSession({
       accessToken: 'token-1',
-      refreshToken: 'refresh-1',
       user: { ...makeUser(ME_ID, 'Alice'), email: 'alice@example.com' },
     });
 
@@ -123,7 +122,6 @@ describe('RoomMenu — Rời nhóm', () => {
   it('trưởng nhóm thấy thông báo chuyển quyền khi mở xác nhận rời nhóm', () => {
     useAuthStore.getState().setSession({
       accessToken: 'token-1',
-      refreshToken: 'refresh-1',
       user: { ...makeUser(ME_ID, 'Alice'), email: 'alice@example.com' },
     });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -206,6 +206,7 @@ describe('gọi đi', () => {
     for (const [code, text] of [
       ['INVALID_TARGET', t.calls.inviteError.INVALID_TARGET],
       ['RATE_LIMITED', t.calls.inviteError.RATE_LIMITED],
+      ['USER_BLOCKED', t.calls.inviteError.USER_BLOCKED],
       ['SOCKET_ERROR', t.calls.inviteError.SOCKET_ERROR],
       ['MA_LA', t.calls.inviteError.SERVICE_UNAVAILABLE],
     ] as const) {
@@ -518,6 +519,77 @@ describe('trong cuộc gọi', () => {
     await flush();
     expect(acked(EVENTS.CALL_END)).toEqual([{ callId: CALL, targetUserId: BOB.id }]);
     expect(useCallStore.getState().ended?.text).toBe(t.calls.ended.NETWORK_FAILURE);
+  });
+
+  describe('mất mạng sau khi đã CONNECTED', () => {
+    let online: boolean;
+    let fireOnline: () => void;
+    const network = {
+      isOnline: () => online,
+      onOnline: (fn: () => void) => {
+        fireOnline = fn;
+        return () => undefined;
+      },
+    };
+    const restartOffers = () => sent(EVENTS.CALL_OFFER).slice(1);
+
+    /** ICE mất kết nối khi máy offline: PeerSession báo disconnected rồi yêu cầu ICE restart. */
+    const loseNetwork = async (peer: { deps: PeerSessionDeps }) => {
+      online = false;
+      peer.deps.onReport('disconnected');
+      peer.deps.onNeedIceRestart();
+      await flush();
+    };
+
+    beforeEach(() => {
+      online = true;
+    });
+
+    it('offline → hoãn ICE restart, không tốn lượt; có mạng lại → offer iceRestart → CONNECTED', async () => {
+      const peer = await connected(setup({ network }));
+      await loseNetwork(peer);
+      for (let i = 0; i < CALL_MAX_ICE_RESTARTS; i += 1) peer.deps.onNeedIceRestart();
+      await flush();
+      expect(restartOffers()).toHaveLength(0);
+      expect(useCallStore.getState().call?.status).toBe('RECONNECTING');
+
+      online = true;
+      fireOnline();
+      await flush();
+      expect(restartOffers()).toEqual([
+        { targetUserId: BOB.id, callId: CALL, sdp: { type: 'offer', sdp: 'offer-r', revision: 2 } },
+      ]);
+      peer.deps.onReport('connected');
+      expect(useCallStore.getState().call?.status).toBe('CONNECTED');
+    });
+
+    it('có mạng nhưng socket chưa nối lại → chờ connect mới gửi offer (gửi sớm là mất), chỉ gửi một lần', async () => {
+      const peer = await connected(setup({ network }));
+      socket.connected = false;
+      await loseNetwork(peer);
+      online = true;
+      fireOnline();
+      await flush();
+      expect(restartOffers()).toHaveLength(0);
+
+      socket.connected = true;
+      socket.emit('connect');
+      fireOnline();
+      await flush();
+      expect(restartOffers()).toHaveLength(1);
+    });
+
+    it('ICE tự nối lại trước khi có mạng/socket → không ICE restart thừa', async () => {
+      const peer = await connected(setup({ network }));
+      await loseNetwork(peer);
+      peer.deps.onReport('connected');
+      online = true;
+      fireOnline();
+      socket.emit('connect');
+      await flush();
+      expect(restartOffers()).toHaveLength(0);
+      expect(useCallStore.getState().call?.status).toBe('CONNECTED');
+    });
   });
 
   it('callee cần ICE restart → không tự tạo offer (chờ offer của caller)', async () => {

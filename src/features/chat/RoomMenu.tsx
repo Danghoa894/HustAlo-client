@@ -19,7 +19,15 @@ import { useFriendActions, useFriendRequests, useFriends, useSentRequests } from
 import { MemberManagerDialog } from '../groups/MemberManagerDialog';
 import { RenameGroupDialog } from '../groups/RenameGroupDialog';
 
-function DirectMenu({ peerId, peerName }: { peerId: string; peerName: string }) {
+function DirectMenu({
+  peerId,
+  peerName,
+  leadingItems,
+}: {
+  peerId: string;
+  peerName: string;
+  leadingItems: MenuItem[];
+}) {
   const friends = useFriends();
   const requests = useFriendRequests();
   const sent = useSentRequests();
@@ -27,7 +35,7 @@ function DirectMenu({ peerId, peerName }: { peerId: string; peerName: string }) 
   const [confirmBlock, setConfirmBlock] = useState(false);
   const isFriend = friends.data?.some((f) => f.other?.id === peerId) ?? false;
   const incoming = requests.data?.find((f) => f.requesterId === peerId);
-  const items: MenuItem[] = [];
+  const items: MenuItem[] = [...leadingItems];
   if (incoming) {
     items.push({
       label: vi.friends.accept,
@@ -81,7 +89,14 @@ function DirectMenu({ peerId, peerName }: { peerId: string; peerName: string }) 
   );
 }
 
-export function RoomMenu({ conversation }: { conversation: Conversation }) {
+/** `leadingItems`: mục thêm ở đầu menu (ChatHeader dùng trên mobile). */
+export function RoomMenu({
+  conversation,
+  leadingItems = [],
+}: {
+  conversation: Conversation;
+  leadingItems?: MenuItem[];
+}) {
   const meId = useAuthStore((s) => s.user?.id ?? '');
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -91,11 +106,12 @@ export function RoomMenu({ conversation }: { conversation: Conversation }) {
   if (conversation.type === 'DIRECT') {
     const peer = conversation.members.find((m) => m.userId !== meId)?.user;
     if (!peer) return null;
-    return <DirectMenu peerId={peer.id} peerName={peer.displayName} />;
+    return <DirectMenu peerId={peer.id} peerName={peer.displayName} leadingItems={leadingItems} />;
   }
 
   const isOwner = conversation.members.find((m) => m.userId === meId)?.role === 'OWNER';
   const items: MenuItem[] = [
+    ...leadingItems,
     {
       label: isOwner ? vi.groups.manageMembers : vi.groups.viewMembers,
       onSelect: () => {

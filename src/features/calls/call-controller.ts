@@ -300,6 +300,7 @@ export function createCallController(deps: CallControllerDeps) {
           restartPending = false;
           store().setStatus(id, 'CONNECTED');
         } else if (connected) {
+          connected = false; // để resumeRestart chạy được khi có mạng lại
           store().setStatus(id, 'RECONNECTING');
         }
       },
@@ -347,7 +348,8 @@ export function createCallController(deps: CallControllerDeps) {
 
   /**
    * Mất kết nối ICE: caller tạo offer ICE restart với credential mới; callee chờ offer mới của caller.
-   * Hết lượt → kết thúc NETWORK_FAILURE. Đang offline → hoãn (không tốn lượt) tới khi có mạng.
+   * Hết lượt → kết thúc NETWORK_FAILURE. Đang offline hoặc socket chưa nối lại (offer gửi đi sẽ mất) → hoãn,
+   * không tốn lượt, tới khi có mạng và socket connect.
    */
   async function restartIce() {
     const call = store().call;
@@ -356,7 +358,7 @@ export function createCallController(deps: CallControllerDeps) {
       endCall('NETWORK_FAILURE');
       return;
     }
-    if (deps.network && !deps.network.isOnline()) {
+    if (!deps.socket.connected || (deps.network && !deps.network.isOnline())) {
       restartPending = true;
       return;
     }
@@ -502,6 +504,7 @@ export function createCallController(deps: CallControllerDeps) {
     [EVENTS.CALL_OFFER, onOffer],
     [EVENTS.CALL_ANSWER, onAnswer],
     [EVENTS.CALL_ICE, onIce],
+    ['connect', resumeRestart],
   ];
 
   return {

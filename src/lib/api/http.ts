@@ -57,7 +57,7 @@ async function send(path: string, opts: RequestOptions, token: string | null): P
     return await fetch(`${API_BASE}${path}`, {
       method: opts.method ?? 'GET',
       headers,
-      credentials: 'same-origin',
+      credentials: 'include', // cookie refresh token (server giới hạn ở /api/v1/auth)
       ...(opts.body === undefined ? {} : { body: isForm ? (opts.body as FormData) : JSON.stringify(opts.body) }),
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
